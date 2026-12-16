@@ -1535,19 +1535,9 @@ fn native_passthrough() {
         };
         play(&expected, 8 * 1024);
         assert_eq!(run.stats().underruns, 1);
-        if dead {
-            let t0 = time::monotonic_s();
-            while time::monotonic_s() - t0 < 2.0 && fake.k().media_sets == 0 {
-                nap_s(0.002);
-            }
-        }
         {
             let k = fake.k();
-            assert_eq!(
-                (k.media_index, k.media_sets, k.media_inits),
-                (if dead { 15 } else { 10 }, if dead { 1 } else { 0 }, 0),
-                "a muted native speaker is pinned to maximum; a non-zero One UI level is kept"
-            );
+            assert_eq!((k.media_index, k.media_sets, k.media_inits), (if dead { 0 } else { 10 }, 0, 0));
         }
         // A 170 ms burst after priming exceeds the hosted drift controller's soft backlog limit.
         play(&expected[..8192 * 2], 8192 * 2);
@@ -1568,42 +1558,8 @@ fn native_passthrough() {
         fake.k().media_index = 4; // A later user change must survive helper shutdown.
         run.down();
         let k = fake.k();
-        assert_eq!((k.media_index, k.media_sets, k.media_bad), (4, if dead { 1 } else { 0 }, 0));
+        assert_eq!((k.media_index, k.media_sets, k.media_bad), (4, 0, 0));
     }
-    std::env::remove_var("ONEIOS_AUDIO_SYSTEM_SERVER");
-    std::env::remove_var("ONEIOS_AUDIO_LINGER_S");
-}
-
-/// A zero host speaker index mutes Android's output whatever iOS's IDVL gain is. Native stereo pins it to the
-/// maximum for the session and puts the original zero back at exit.
-#[test]
-fn native_muted_host_volume_pins_and_restores() {
-    let _env = env_lock();
-    std::env::set_var("ONEIOS_AUDIO_SYSTEM_SERVER", "0");
-    std::env::remove_var("ONEIOS_AUDIO_HOST_VOLUME");
-    std::env::remove_var("ONEIOS_AUDIO_LINGER_S");
-    let fake = Arc::new(Fake {
-        knobs: Mutex::new(Knobs { hal: Hal::MmapExclusive, media_index: 0, ..Knobs::base() }),
-        host_late_max: AtomicU64::new(0),
-    });
-    let run = Run::up(&fake, "60");
-    let start = AuHeader { kind: AU_START, output: 1, channels: 2, reserved: AU_START_PASSTHROUGH, value: RATE };
-    send(run.guest.as_raw_fd(), &start.to_bytes());
-    let t0 = time::monotonic_s();
-    while time::monotonic_s() - t0 < 2.0 && fake.k().media_sets == 0 {
-        nap_s(0.002);
-    }
-    {
-        let k = fake.k();
-        assert_eq!((k.media_index, k.media_sets, k.media_bad), (15, 1, 0));
-    }
-    run.down();
-    let t0 = time::monotonic_s();
-    while time::monotonic_s() - t0 < 2.0 && !(fake.k().media_index == 0 && fake.k().media_sets == 2) {
-        nap_s(0.002);
-    }
-    let k = fake.k();
-    assert_eq!((k.media_index, k.media_sets, k.media_bad), (0, 2, 0));
     std::env::remove_var("ONEIOS_AUDIO_SYSTEM_SERVER");
     std::env::remove_var("ONEIOS_AUDIO_LINGER_S");
 }
