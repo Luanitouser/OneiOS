@@ -405,6 +405,7 @@ echo 'S26 thermal test: pass (fewer than 27 sensors cap at 50% without return)'
 new_fixture 350 300
 mkdir -p "$FIXTURE/proc" "$FIXTURE/sys/fs/cgroup"
 add_soc_zones 27 30000
+s26_gpu_nodes
 printf '1\n' > "$stage/control/base/s26-soc-policy"
 : > "$FIXTURE/thermal-next"
 run_cap || fail 'S26 sensor-ready loop exited unsuccessfully'
@@ -531,11 +532,65 @@ equals_file "$FIXTURE/sys/class/kgsl/kgsl-3d0/max_gpuclk" 600000000
 cleanup
 echo 'S26 thermal test: pass (GPU 78/84/90/95 C levels 1..4)'
 
+# GPU ceiling verification: missing, unwritable, unsaved and transient ceilings.
+gpu_failure_fixture() {
+    new_fixture 350 300
+    mkdir -p "$FIXTURE/proc" "$FIXTURE/sys/fs/cgroup"
+    add_soc_zones 27 86000
+    s26_policy6_nodes
+    s26_gpu_nodes
+    printf '1\n' > "$stage/control/base/s26-soc-policy"
+    printf '350 300\n350 300\n' > "$FIXTURE/thermal-next"
+}
+expect_gpu_return() {
+    run_cap || fail 'S26 GPU failure loop exited unsuccessfully'
+    [ ! -e "$stage/control/cpu-cap.soc-ready" ] || fail 'S26 declared ready without both GPU ceilings'
+    grep -F 'S26_SOC: GPU cap verification failed' "$stage/session/return.request" >/dev/null ||
+        fail 'S26 missing return request after three failed GPU ticks'
+}
+gpu_failure_fixture
+ln -sf /dev/null "$FIXTURE/sys/kernel/gpu/gpu_max_clock"
+expect_gpu_return
+cleanup
+
+gpu_failure_fixture
+chmod 400 "$FIXTURE/sys/kernel/gpu/gpu_max_clock" "$FIXTURE/sys/class/kgsl/kgsl-3d0/max_gpuclk"
+expect_gpu_return
+equals_file "$FIXTURE/sys/kernel/gpu/gpu_max_clock" 1200000000
+equals_file "$FIXTURE/sys/class/kgsl/kgsl-3d0/max_gpuclk" 1200000000
+cleanup
+
+gpu_failure_fixture
+sed '/max_gpuclk/d' "$stage/control/base/clocks" > "$FIXTURE/incomplete"
+mv "$FIXTURE/incomplete" "$stage/control/base/clocks"
+expect_gpu_return
+cleanup
+
+gpu_failure_fixture
+chmod 400 "$FIXTURE/sys/kernel/gpu/gpu_max_clock"
+cat >> "$FIXTURE/bin/sleep" <<'RESTORE_GPU'
+if [ "$s" = 1 ]; then
+    if [ -e "$t/data/local/tmp/oneios/control/cpu-cap.soc-ready" ]; then
+        touch "$t/early-ready"
+    fi
+    chmod 600 "$t/sys/kernel/gpu/gpu_max_clock"
+fi
+RESTORE_GPU
+run_cap || fail 'S26 GPU retry loop exited unsuccessfully'
+[ ! -e "$FIXTURE/early-ready" ] || fail 'S26 marked ready before GPU retry'
+equals_file "$stage/control/cpu-cap.soc-ready" 1
+equals_file "$FIXTURE/sys/kernel/gpu/gpu_max_clock" 1050000000
+equals_file "$FIXTURE/sys/class/kgsl/kgsl-3d0/max_gpuclk" 1050000000
+[ ! -e "$stage/session/return.request" ] || fail 'S26 transient GPU failure requested return'
+cleanup
+echo 'S26 thermal test: pass (missing, denied and transient GPU ceilings)'
+
 # CPU targets snap down to real OPPs: 90% of 3.0 GHz -> 2.5 GHz, 80% of 3.2 GHz -> 2.4 GHz.
 new_fixture 350 300
 mkdir -p "$FIXTURE/proc" "$FIXTURE/sys/fs/cgroup"
 add_soc_zones 27 30000
 s26_policy6_nodes
+s26_gpu_nodes
 printf '1\n' > "$stage/control/base/s26-soc-policy"
 printf '300000 1500000 2500000 3000000\n' > "$FIXTURE/sys/devices/system/cpu/cpufreq/policy0/scaling_available_frequencies"
 printf '500000 1600000 2400000 2880000 3200000\n' > "$FIXTURE/sys/devices/system/cpu/cpufreq/policy6/scaling_available_frequencies"
@@ -554,6 +609,7 @@ new_fixture 350 300
 mkdir -p "$FIXTURE/proc" "$FIXTURE/sys/fs/cgroup"
 add_soc_zones 27 30000
 s26_policy6_nodes
+s26_gpu_nodes
 printf '1\n' > "$stage/control/base/s26-soc-policy"
 printf '3200000\n' > "$FIXTURE/sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq"
 printf '350 300\n350 300\n350 300\n350 300\n' > "$FIXTURE/thermal-next"
@@ -572,6 +628,7 @@ new_fixture 350 300
 mkdir -p "$FIXTURE/proc" "$FIXTURE/sys/fs/cgroup"
 add_soc_zones 27 30000
 s26_policy6_nodes
+s26_gpu_nodes
 printf '1\n' > "$stage/control/base/s26-soc-policy"
 printf '3200000\n' > "$FIXTURE/sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq"
 i=0

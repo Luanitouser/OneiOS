@@ -1223,11 +1223,6 @@ soc_step() {
     fi
 }
 
-# GPU clocks saved by clocks_save, capped alongside the CPU by an S26 junction threshold.
-gpu_saved_nodes() {
-    awk '$1 == "/sys/kernel/gpu/gpu_max_clock" || $1 == "/sys/class/kgsl/kgsl-3d0/max_gpuclk" { print $1 }' "$CTL/base/clocks" 2>/dev/null
-}
-
 gpu_freq_pick() { # <node> <want>: the highest available clock <= want, else the lowest
     case "$1" in
         /sys/kernel/gpu/gpu_max_clock) f="$T/sys/kernel/gpu/gpu_freq_table" ;;
@@ -1241,31 +1236,37 @@ gpu_freq_pick() { # <node> <want>: the highest available clock <= want, else the
     } } END { if (pick) print pick; else if (lo) print lo }' "$f" 2>/dev/null
 }
 
-soc_gpu_write() { # cap the S26 GPU clock nodes to GPU_LEVEL's percentage of their saved top
-    nodes=$(gpu_saved_nodes)
-    [ -n "$nodes" ] || return 0
+soc_gpu_write() { # cap both saved S26 GPU clock nodes to GPU_LEVEL's percentage of their top
+    # Both vendor and KGSL limits must be saved for return. Never write an unsaved node.
     read -r st < "$CTL/state" 2>/dev/null || st=""
     case "$st" in starting|running) ;; *) return 1 ;; esac
     [ ! -e "$CTL/cpu-cap.off" ] || return 1
     gpu_level_pct "${SOC_GPU_LEVEL:-0}"
-    out=""
-    for node in $nodes; do
+    out="" gpu_ok=1
+    for node in /sys/kernel/gpu/gpu_max_clock /sys/class/kgsl/kgsl-3d0/max_gpuclk; do
         top=$(awk -v n="$node" '$1 == n { print $3; exit }' "$CTL/base/clocks")
-        case "$top" in ''|*[!0-9]*) continue ;; esac
+        case "$top" in ''|*[!0-9]*) gpu_ok=0; out="$out $node:unsaved"; continue ;; esac
         want=$((top / 100 * GPU_PCT))
         [ "$GPU_PCT" != 100 ] || want=$top
         pick=$(gpu_freq_pick "$node" "$want")
-        case "$pick" in ''|*[!0-9]*) ;; *) want=$pick ;; esac
+        case "$pick" in ''|*[!0-9]*) gpu_ok=0; out="$out $node:no-opp"; continue ;; esac
+        want=$pick
+        if [ "$want" -le 0 ] || [ "$want" -gt "$top" ]; then
+            gpu_ok=0; out="$out $node:invalid-opp"; continue
+        fi
         if echo "$want" 2>/dev/null > "$T$node"; then
             read -r got < "$T$node" 2>/dev/null || got="?"
-            out="$out $(pol_name "$node")=$got"
+            out="$out $node=$got"
+            case "$got" in ''|*[!0-9]*) gpu_ok=0 ;;
+                *) [ "$got" -gt 0 ] && [ "$got" -le "$want" ] || gpu_ok=0 ;;
+            esac
         else
-            out="$out $(pol_name "$node"):not-written"
+            gpu_ok=0; out="$out $node:not-written"
         fi
     done
     GPU_CAP_OUT="$out"
     write_cap_level
-    return 0
+    [ "$gpu_ok" = 1 ]
 }
 
 soc_verify_boot_clocks() {
@@ -1553,6 +1554,7 @@ case "$MODE" in
             return 0
         }
         SOC_ON=0 SOC_CPU_LEVEL=0 SOC_GPU_LEVEL=0 SOC_CPU_LOW=0 SOC_GPU_LOW=0 SOC_ASKED=0 SOC_TICKS=0
+        GPU_APPLIED=unknown GPU_FAILURES=0
         SOC_CPU_ZONES="" SOC_GPU_ZONES=""
         if [ -s "$CTL/base/s26-soc-policy" ]; then
             SOC_ON=1
@@ -1579,9 +1581,26 @@ case "$MODE" in
                     cpu_write_caps || return 1
                 fi
             fi
-            if [ "$SOC_GPU_LEVEL" != "$old_gpu_level" ]; then
-                soc_gpu_write || return 1
-                csay "S26_SOC_GPU: $SOC_GPU_MAX mC ($SOC_GPU_HOT), level $SOC_GPU_LEVEL (${GPU_PCT}% of top):$GPU_CAP_OUT"
+            gpu_level_pct "${SOC_GPU_LEVEL:-0}"
+            gpu_key="${SOC_GPU_LEVEL}:${GPU_PCT}"
+            if [ "$GPU_APPLIED" != "$gpu_key" ]; then
+                if soc_gpu_write; then
+                    GPU_APPLIED=$gpu_key GPU_FAILURES=0
+                    if [ "$SOC_GPU_LEVEL" != "$old_gpu_level" ]; then
+                        csay "S26_SOC_GPU: $SOC_GPU_MAX mC ($SOC_GPU_HOT), level $SOC_GPU_LEVEL (${GPU_PCT}% of top):$GPU_CAP_OUT"
+                    fi
+                else
+                    GPU_APPLIED=unknown
+                    GPU_FAILURES=$((GPU_FAILURES + 1))
+                    if [ "$SOC_GPU_LEVEL" != "$old_gpu_level" ]; then
+                        csay "S26_SOC_GPU: $SOC_GPU_MAX mC ($SOC_GPU_HOT), level $SOC_GPU_LEVEL (${GPU_PCT}% of top, not applied):$GPU_CAP_OUT"
+                    fi
+                    [ "$GPU_FAILURES" -ge 3 ] || return 0
+                    [ -e "$SESSION/return.request" ] ||
+                        echo "S26_SOC: GPU cap verification failed at level $SOC_GPU_LEVEL (${GPU_PCT}% of top)" > "$SESSION/return.request"
+                    csay "S26_SOC: GPU cap verification failed after three attempts, requesting return"
+                    return 1
+                fi
             fi
 
             if [ -n "$SOC_REASON" ] && [ "$SOC_ASKED" = 0 ]; then
