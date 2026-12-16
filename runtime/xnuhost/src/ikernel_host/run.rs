@@ -441,7 +441,7 @@ pub fn main(config: &Config) -> i32 {
         pen_mirror: config.pen_mirror,
         panel_width: panel.width,
         panel_height: panel.height,
-        panel_ppi: config.ikernel.ppi,
+        touch_panel_height_mm: super::touch::physical_panel_height_mm(&model),
         touch_rim_mm: config.touch_rim_mm,
         thermal_level_file: s.thermal_level_file(),
         guest_thermal_level_file,

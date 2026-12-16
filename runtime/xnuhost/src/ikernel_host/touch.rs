@@ -89,22 +89,32 @@ impl Axis {
 /// Host-side rim snap for the start of a gesture (iDroid `PanelView.RIM_MM`): iOS only
 /// recognizes status-bar, Control Center and Home swipes when the contact begins at the
 /// screen edge, while Samsung panels often report the first touch a few millimetres inside.
-/// Only the DOWN sample is moved; MOVE and UP keep the digitizer's coordinates.
+/// MOVE is raw; UP repeats the last delivered position.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rim {
     /// Height of each snap band as a fraction of the panel (0..=0.25).
     pub band_y: f32,
 }
 
+/// Physical active panel height, calibrated from the S26 Ultra's 3120 rows at about 505 yPPI.
+/// Do not derive this from guest DPI or from a selected display mode.
+pub fn physical_panel_height_mm(model: &str) -> u32 {
+    if model.starts_with("SM-S948") {
+        157
+    } else {
+        0
+    }
+}
+
 impl Rim {
-    /// The top/bottom band for `mm` millimetres on a panel `ppi` pixels per inch and
-    /// `panel_height` pixels tall. `None` disables snapping or when the geometry is unknown.
-    pub fn from_mm(mm: u32, ppi: u32, panel_height: u32) -> Option<Self> {
-        if mm == 0 || ppi == 0 || panel_height == 0 {
+    /// The top/bottom band for `mm` millimetres on a calibrated panel.
+    /// `None` disables snapping when the setting is off or the geometry is unknown.
+    pub fn from_mm(mm: u32, physical_height_mm: u32) -> Option<Self> {
+        if mm == 0 || physical_height_mm == 0 {
             return None;
         }
-        let band_y = (mm as f32 / 25.4 * ppi as f32 / panel_height as f32).clamp(0.0, 0.25);
-        (band_y > 0.0).then_some(Self { band_y })
+        let band_y = (mm as f32 / physical_height_mm as f32).clamp(0.0, 0.25);
+        Some(Self { band_y })
     }
 
     pub fn snap_y(self, y: f32) -> f32 {
@@ -119,18 +129,19 @@ impl Rim {
 }
 
 /// A slot as the device says it and as ikernel was last told.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Slot {
     id: i32,
     x: i32,
     y: i32,
     sent_id: i32,
     sent: (i32, i32),
+    sent_y: f32,
 }
 
 impl Default for Slot {
     fn default() -> Self {
-        Slot { id: -1, x: 0, y: 0, sent_id: -1, sent: (0, 0) }
+        Slot { id: -1, x: 0, y: 0, sent_id: -1, sent: (0, 0), sent_y: 0.0 }
     }
 }
 
@@ -203,12 +214,7 @@ impl Touch {
                     out.extend_from_slice(&wire::time(ns));
                 }
                 // a new contact in the same slot within one frame: the old one lifts first
-                out.extend_from_slice(&wire::touch(
-                    i as u32,
-                    Phase::Up,
-                    self.ax.unit(s.sent.0),
-                    self.ay.unit(s.sent.1),
-                ));
+                out.extend_from_slice(&wire::touch(i as u32, Phase::Up, self.ax.unit(s.sent.0), s.sent_y));
                 Phase::Down
             } else if s.sent_id < 0 && s.id >= 0 {
                 Phase::Down
@@ -221,7 +227,7 @@ impl Touch {
                 out.extend_from_slice(&wire::time(ns));
             }
             let (x, y) = if phase == Phase::Up { s.sent } else { (s.x, s.y) };
-            let mut y = self.ay.unit(y);
+            let mut y = if phase == Phase::Up { s.sent_y } else { self.ay.unit(y) };
             if phase == Phase::Down {
                 if let Some(rim) = self.rim {
                     y = rim.snap_y(y);
@@ -230,6 +236,7 @@ impl Touch {
             out.extend_from_slice(&wire::touch(i as u32, phase, self.ax.unit(x), y));
             s.sent_id = s.id;
             s.sent = (s.x, s.y);
+            s.sent_y = y;
         }
         out
     }
@@ -965,11 +972,11 @@ mod tests {
 
     #[test]
     fn rim_snaps_down_at_top_and_bottom_but_not_move_or_middle() {
-        let rim = Rim::from_mm(5, 505, 3120).unwrap();
-        assert!((rim.band_y - 5.0 / 25.4 * 505.0 / 3120.0).abs() < 1e-6);
-        assert!(Rim::from_mm(0, 505, 3120).is_none());
-        assert!(Rim::from_mm(5, 0, 3120).is_none());
-        assert!(Rim::from_mm(5, 505, 0).is_none());
+        let physical_height = physical_panel_height_mm("SM-S948B");
+        let rim = Rim::from_mm(5, physical_height).unwrap();
+        assert!((rim.band_y - 5.0 / 157.0).abs() < 1e-6);
+        assert!(Rim::from_mm(0, physical_height).is_none());
+        assert!(Rim::from_mm(5, physical_panel_height_mm("SM-S942B")).is_none());
 
         let mut t = Touch::with_rim(Axis { min: 0, max: 4095 }, Axis { min: 0, max: 4095 }, Some(rim));
         let mut none = || None;
@@ -982,11 +989,11 @@ mod tests {
         assert_eq!(r[1], wire::ClientMsg::Touch { finger: 0, phase: Phase::Down as u32, x: 1000.0 / 4095.0, y: 0.0 });
 
         // MOVE stays at the digitizer's coordinate, even inside the same band.
-        t.event(&ev(EV_ABS, ABS_MT_POSITION_Y, 200), &mut none);
+        t.event(&ev(EV_ABS, ABS_MT_POSITION_Y, 60), &mut none);
         let r = records(t.event(&ev(EV_SYN, SYN_REPORT, 0), &mut none));
         assert_eq!(
             r[1],
-            wire::ClientMsg::Touch { finger: 0, phase: Phase::Move as u32, x: 1000.0 / 4095.0, y: 200.0 / 4095.0 }
+            wire::ClientMsg::Touch { finger: 0, phase: Phase::Move as u32, x: 1000.0 / 4095.0, y: 60.0 / 4095.0 }
         );
         t.event(&ev(EV_ABS, ABS_MT_TRACKING_ID, -1), &mut none);
         t.event(&ev(EV_SYN, SYN_REPORT, 0), &mut none);
@@ -1007,6 +1014,27 @@ mod tests {
         t.event(&ev(EV_ABS, ABS_MT_POSITION_Y, 4050), &mut none);
         let r = records(t.event(&ev(EV_SYN, SYN_REPORT, 0), &mut none));
         assert_eq!(r[1], wire::ClientMsg::Touch { finger: 0, phase: Phase::Down as u32, x: 1000.0 / 4095.0, y: 1.0 });
+    }
+
+    #[test]
+    fn stationary_edge_tap_and_slot_replacement_do_not_jump() {
+        let axis = Axis { min: 0, max: 1000 };
+        let mut t = Touch::with_rim(axis, axis, Rim::from_mm(5, 157));
+        let mut none = || None;
+        t.event(&ev(EV_ABS, ABS_MT_TRACKING_ID, 7), &mut none);
+        t.event(&ev(EV_ABS, ABS_MT_POSITION_Y, 20), &mut none);
+        let r = records(t.event(&ev(EV_SYN, SYN_REPORT, 0), &mut none));
+        assert_eq!(r[1], wire::ClientMsg::Touch { finger: 0, phase: Phase::Down as u32, x: 0.0, y: 0.0 });
+
+        t.event(&ev(EV_ABS, ABS_MT_TRACKING_ID, 8), &mut none);
+        t.event(&ev(EV_ABS, ABS_MT_POSITION_Y, 980), &mut none);
+        let r = records(t.event(&ev(EV_SYN, SYN_REPORT, 0), &mut none));
+        assert_eq!(r[1], wire::ClientMsg::Touch { finger: 0, phase: Phase::Up as u32, x: 0.0, y: 0.0 });
+        assert_eq!(r[2], wire::ClientMsg::Touch { finger: 0, phase: Phase::Down as u32, x: 0.0, y: 1.0 });
+
+        t.event(&ev(EV_ABS, ABS_MT_TRACKING_ID, -1), &mut none);
+        let r = records(t.event(&ev(EV_SYN, SYN_REPORT, 0), &mut none));
+        assert_eq!(r[1], wire::ClientMsg::Touch { finger: 0, phase: Phase::Up as u32, x: 0.0, y: 1.0 });
     }
 
     #[test]
