@@ -548,6 +548,51 @@ equals_file "$FIXTURE/sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq" 2
 cleanup
 echo 'S26 thermal test: pass (CPU percentage targets snap to available OPPs)'
 
+# A host perf daemon can hold scaling_min_freq at the policy top; the kernel then clamps scaling_max_freq
+# up to that min. The cap must save the raised min, lower it to the cap target, and restore it on release.
+new_fixture 350 300
+mkdir -p "$FIXTURE/proc" "$FIXTURE/sys/fs/cgroup"
+add_soc_zones 27 30000
+s26_policy6_nodes
+printf '1\n' > "$stage/control/base/s26-soc-policy"
+printf '3200000\n' > "$FIXTURE/sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq"
+printf '350 300\n350 300\n350 300\n350 300\n' > "$FIXTURE/thermal-next"
+printf '76000 30000\n76000 30000\n76000 30000\n76000 30000\n' > "$FIXTURE/soc-next"
+run_cap || fail 'S26 raised-min cap loop exited unsuccessfully'
+contains 'S26_SOC_CPU: 76000 mC (cpu-0-0), level 1 (policy0 100%, policy6 90%)'
+contains 'policy0=3000000 policy6=2880000'
+equals_file "$FIXTURE/sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq" 2880000
+equals_file "$FIXTURE/sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq" 2880000
+equals_file "$stage/control/cpu-cap.min.policy6" 3200000
+[ ! -e "$stage/session/return.request" ] || fail 'raised-min CPU cap requested return'
+cleanup
+echo 'S26 thermal test: pass (CPU cap lowers a raised scaling_min_freq)'
+
+new_fixture 350 300
+mkdir -p "$FIXTURE/proc" "$FIXTURE/sys/fs/cgroup"
+add_soc_zones 27 30000
+s26_policy6_nodes
+printf '1\n' > "$stage/control/base/s26-soc-policy"
+printf '3200000\n' > "$FIXTURE/sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq"
+i=0
+while [ "$i" -lt 75 ]; do
+    printf '350 300\n' >> "$FIXTURE/thermal-next"
+    if [ "$i" -lt 4 ]; then
+        printf '76000 30000\n' >> "$FIXTURE/soc-next"
+    else
+        printf '30000 30000\n' >> "$FIXTURE/soc-next"
+    fi
+    i=$((i + 1))
+done
+run_cap || fail 'S26 raised-min restore loop exited unsuccessfully'
+contains 'S26_SOC_CPU: 76000 mC (cpu-0-0), level 1 (policy0 100%, policy6 90%)'
+contains 'S26_SOC_CPU: 30000 mC (cpu-0-0), level 0 (policy0 100%, policy6 100%)'
+equals_file "$FIXTURE/sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq" 3200000
+equals_file "$FIXTURE/sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq" 3200000
+[ ! -e "$stage/control/cpu-cap.min.policy6" ] || fail 'saved scaling_min_freq was not removed after release'
+cleanup
+echo 'S26 thermal test: pass (CPU cap restores a raised scaling_min_freq)'
+
 # A hot SoC that cools goes back up one level after 60 quarter-second ticks (15 s) 5 C below the holding
 # threshold: CPU and GPU each take two levels (2 -> 1 -> 0) and restore their clocks.
 new_fixture 350 300

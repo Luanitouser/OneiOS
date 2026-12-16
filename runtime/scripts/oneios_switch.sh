@@ -1061,7 +1061,10 @@ takeover_checks() { # <xnuhost to ask>
 # the explicit case cap here is reversible and independent from the cell cap.
 # The measured base S25 uses its own opt-in lrp policy (45/47 C, 80/60 %); other phones keep the existing policy.
 # Only scaling_max_freq of the policies clocks_save saved (and the S26 GPU max-clock nodes) is written, never above
-# the top clocks_tops wrote, never under cpuinfo_min_freq; never scaling_min_freq, a thermal node or /sys/power.
+# the top clocks_tops wrote, never under cpuinfo_min_freq; a thermal node or /sys/power is never written. The S26
+# perfmond daemon stays up (critical in its .rc) and can raise scaling_min_freq above a cap target or restore a
+# raised scaling_max_freq; the cap saves that raised min, lowers it to the target, retries a max readback above the
+# target, and re-checks every 2 s while capped, restoring the saved min when the cap lifts.
 CAP_EVERY=2
 CAP_CELL_LIMIT=550
 # soc_tick runs every 0.25 s (8 ticks per 2 s CAP_EVERY reading). A junction level steps back up one level after
@@ -1415,7 +1418,7 @@ case "$MODE" in
         # gone. Its lines go to control/cpu-cap.log; its level, for the return, to control/cpu-cap.level.
         [ "$(cat "$CTL/base/mode" 2>/dev/null)" = takeover ] || { echo "$(date '+%F %T') cpu-cap: not an Android takeover session: nothing to do"; exit 0; }
         echo $$ > "$CTL/cpu-cap.pid"
-        rm -f "$CTL/cpu-cap.ended"
+        rm -f "$CTL/cpu-cap.ended" "$CTL"/cpu-cap.min.* 2>/dev/null || true
         trap 'echo "$(date +%s)" 2>/dev/null > "$CTL/cpu-cap.ended"' EXIT
         csay() { echo "$(date '+%F %T') cpu-cap: $*"; }
         CASE_F="$T/sys/class/power_supply/battery/lrp" CASE_N=lrp
@@ -1478,8 +1481,9 @@ case "$MODE" in
                 i=$((i + 1))
                 set -- $TOPS; eval "top=\${$i}"
                 set -- $LOS; eval "lo=\${$i}"
+                pname=$(pol_name "$node")
                 lvl_pct=$CPU_P0_PCT
-                case "$(pol_name "$node")" in
+                case "$pname" in
                     policy6) lvl_pct=$CPU_P6_PCT ;;
                 esac
                 pct=$PCT
@@ -1495,11 +1499,48 @@ case "$MODE" in
                 read -r st < "$CTL/state" 2>/dev/null || st=""
                 case "$st" in starting|running) ;; *) return 1 ;; esac
                 [ ! -e "$CTL/cpu-cap.off" ] || return 1
+                min_node="${node%/scaling_max_freq}/scaling_min_freq"
+                min_save="$CTL/cpu-cap.min.$pname"
+                cur_min=""
+                read -r cur_min < "$T$min_node" 2>/dev/null || cur_min=""
+                case "$cur_min" in ''|*[!0-9]*) cur_min="" ;; esac
+                # perfmond stays up and can raise scaling_min_freq above a cap target; save that raised floor,
+                # lower it to the cap target, and restore it when the cap lifts.
+                if [ -n "$cur_min" ] && [ "$cur_min" -gt "$want" ]; then
+                    [ -e "$min_save" ] || echo "$cur_min" > "$min_save" 2>/dev/null || true
+                    echo "$want" 2>/dev/null > "$T$min_node" || true
+                fi
+                if [ -e "$min_save" ]; then
+                    saved_min=""
+                    read -r saved_min < "$min_save" 2>/dev/null || saved_min=""
+                    case "$saved_min" in ''|*[!0-9]*) saved_min="" ;; esac
+                    if [ -n "$saved_min" ] && [ "$want" -ge "$saved_min" ]; then
+                        echo "$saved_min" 2>/dev/null > "$T$min_node" || true
+                        rm -f "$min_save" 2>/dev/null || true
+                    fi
+                fi
                 if echo "$want" 2>/dev/null > "$T$node"; then
                     read -r got < "$T$node" 2>/dev/null || got="?"
-                    out="$out $(pol_name "$node")=$got"
+                    case "$got" in
+                        ''|*[!0-9]*) ;;
+                        *)
+                            # Another writer (perfmond or a min raise) can restore the max between our write and read:
+                            # lower a raised min if needed, then write the max once more and read it again.
+                            if [ "$got" -gt "$want" ]; then
+                                read -r cur_min < "$T$min_node" 2>/dev/null || cur_min=""
+                                case "$cur_min" in ''|*[!0-9]*) cur_min="" ;; esac
+                                if [ -n "$cur_min" ] && [ "$cur_min" -gt "$want" ]; then
+                                    [ -e "$min_save" ] || echo "$cur_min" > "$min_save" 2>/dev/null || true
+                                    echo "$want" 2>/dev/null > "$T$min_node" || true
+                                fi
+                                echo "$want" 2>/dev/null > "$T$node" || true
+                                read -r got < "$T$node" 2>/dev/null || got="?"
+                            fi
+                            ;;
+                    esac
+                    out="$out $pname=$got"
                 else
-                    out="$out $(pol_name "$node"):not-written"
+                    out="$out $pname:not-written"
                 fi
             done
             CAP_OUT="$out"
@@ -1511,7 +1552,7 @@ case "$MODE" in
             csay "level $LEVEL ($PCT % of each policy's top; stricter cap from $CAP_SOURCE, battery level $BATTERY_LEVEL, case level $CASE_LEVEL): case $(tdeg "$CASE") ($CASE_N), cell $(tdeg "$CELL"):$CAP_OUT"
             return 0
         }
-        SOC_ON=0 SOC_CPU_LEVEL=0 SOC_GPU_LEVEL=0 SOC_CPU_LOW=0 SOC_GPU_LOW=0 SOC_ASKED=0
+        SOC_ON=0 SOC_CPU_LEVEL=0 SOC_GPU_LEVEL=0 SOC_CPU_LOW=0 SOC_GPU_LOW=0 SOC_ASKED=0 SOC_TICKS=0
         SOC_CPU_ZONES="" SOC_GPU_ZONES=""
         if [ -s "$CTL/base/s26-soc-policy" ]; then
             SOC_ON=1
@@ -1524,6 +1565,7 @@ case "$MODE" in
             case "$st" in starting|running) ;; *) return 1 ;; esac
             [ ! -e "$CTL/cpu-cap.off" ] || return 1
 
+            SOC_TICKS=$((SOC_TICKS + 1))
             old_cpu_level=$SOC_CPU_LEVEL old_gpu_level=$SOC_GPU_LEVEL
             soc_read
             soc_step
@@ -1531,6 +1573,11 @@ case "$MODE" in
             if [ "$SOC_CPU_LEVEL" != "$old_cpu_level" ]; then
                 cpu_write_caps || return 1
                 csay "S26_SOC_CPU: $SOC_CPU_MAX mC ($SOC_CPU_HOT), level $SOC_CPU_LEVEL (policy0 ${CPU_P0_PCT}%, policy6 ${CPU_P6_PCT}%):$CAP_OUT"
+            elif [ $((SOC_TICKS % 8)) -eq 0 ]; then
+                # perfmond can raise scaling_min_freq after a level change; re-apply the cap every 2 s while capped.
+                if [ "$SOC_CPU_LEVEL" -gt 0 ] || [ "$LEVEL" -gt 0 ]; then
+                    cpu_write_caps || return 1
+                fi
             fi
             if [ "$SOC_GPU_LEVEL" != "$old_gpu_level" ]; then
                 soc_gpu_write || return 1
