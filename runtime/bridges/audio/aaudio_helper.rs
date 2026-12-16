@@ -42,9 +42,11 @@
 //! fix-mic-open-thread), then reads it in periods of 240 frames (blocking AAudioStream_read) and sends each one to
 //! xnuhost. A STOP during the open closes the stream when the open returns.
 //!
-//! Native stereo keeps One UI's media volume, including mute. xnuhost already applies IDVL before passthrough.
-//! Hosted virtio-snd: iOS's volume is applied in the guest (the Speaker's hardware volume control); the helper sets
-//! One UI's media index on the speaker to its maximum for its run and back at its end (host_volume_full below).
+//! Native stereo keeps One UI's media volume, except when the speaker index is 0 (muted): the helper then pins
+//! it to the maximum for the session and restores it, because xnuhost already applies IDVL and a muted host stream
+//! silences every iOS volume. Hosted virtio-snd: iOS's volume is applied in the guest (the Speaker's hardware volume
+//! control); the helper sets One UI's media index on the speaker to its maximum for its run and back at its end
+//! (host_volume_full below).
 //! The way back (fix-audio-volume-restore, 2026-12-12): the index is put back on normal and handled-signal exits (the
 //! handler sets a flag; the receive loop leaves through the tail that restores it), and a pin the audio policy did not
 //! answer when the speaker opened is asked for again at the next open rather than given up for the run.
@@ -768,6 +770,11 @@ struct HostVolume {
     changed: bool,
     found: i32,
     max: i32,
+    /// A native stereo open found the speaker media index at 0 (muted) and raised it to `set_to` for the session.
+    native: bool,
+    set_to: i32,
+    /// The helper's receive loop has ended: a native volume worker still in flight must not leave a pin behind.
+    native_closed: bool,
 }
 
 /// The helper: its socket, AAudio, the two directions and the ring.
@@ -789,7 +796,7 @@ pub struct Helper {
     reconnects_since_read: AtomicU32,
     /// the output latency iOS was told (AU_TOLD; 0: not known)
     told_frames: AtomicU32,
-    host_volume: Mutex<HostVolume>,
+    host_volume: Arc<Mutex<HostVolume>>,
     /// At most one read-only speaker policy query, including across route changes.
     volume_report: Mutex<Option<JoinHandle<()>>>,
     idle_since: Mutex<f64>,
@@ -1097,7 +1104,7 @@ impl Helper {
             mmap_dead: AtomicBool::new(false),
             reconnects_since_read: AtomicU32::new(0),
             told_frames: AtomicU32::new(0),
-            host_volume: Mutex::new(HostVolume::default()),
+            host_volume: Arc::new(Mutex::new(HostVolume::default())),
             volume_report: Mutex::new(None),
             idle_since: Mutex::new(0.0),
             in_sent: AtomicU64::new(0),
@@ -1151,19 +1158,66 @@ impl Helper {
         let _ = self.send(&header.to_bytes());
     }
 
-    /// IDAU carries already gain-adjusted PCM. Leave Android's independent speaker ceiling and mute alone,
-    /// even on a route reopen. A read failure must never turn into a write or a guessed level on return.
-    fn native_host_volume(aaudio: &dyn AAudio) {
+    /// IDAU carries already gain-adjusted PCM. Keep a non-zero Android speaker index (One UI's ceiling) as before.
+    /// A zero index mutes the stream regardless of iOS's IDVL gain, so pin the speaker to its maximum for the
+    /// session and restore it on exit; never overwrite a later user adjustment. Read failures never write.
+    fn native_host_volume(aaudio: &dyn AAudio, host: &Mutex<HostVolume>) {
         let calls = aaudio.volume_calls();
-        if calls.get && calls.max {
-            if let ((0, index), (0, max)) = (aaudio.volume_index(), aaudio.volume_max()) {
-                if max > 0 && (0..=max).contains(&index) {
-                    eprintln!("oneios-audio: host volume: kept speaker index {index} of {max} (native PCM)");
-                    return;
-                }
-            }
+        if !calls.get || !calls.max || (!calls.set && !calls.set_muted) {
+            eprintln!("oneios-audio: host volume: kept (native PCM, speaker index unavailable)");
+            return;
         }
-        eprintln!("oneios-audio: host volume: kept (native PCM, speaker index unavailable)");
+        let ((get, index), (max_get, max)) = (aaudio.volume_index(), aaudio.volume_max());
+        if get != 0 || max_get != 0 || max <= 0 || !(0..=max).contains(&index) {
+            eprintln!("oneios-audio: host volume: kept (native PCM, speaker index unavailable)");
+            return;
+        }
+        if index != 0 {
+            eprintln!("oneios-audio: host volume: kept speaker index {index} of {max} (native PCM)");
+            return;
+        }
+        if std::env::var_os("ONEIOS_AUDIO_HOST_VOLUME").is_some_and(|v| v == "keep") {
+            eprintln!(
+                "oneios-audio: host volume: kept speaker index 0 of {max} (native PCM, ONEIOS_AUDIO_HOST_VOLUME=keep)"
+            );
+            return;
+        }
+        if system_server_up() {
+            eprintln!("oneios-audio: host volume: kept speaker index 0 of {max} (native PCM, system_server runs)");
+            return;
+        }
+        if locked(host).native_closed {
+            return;
+        }
+        let rc = aaudio.set_volume_index(max);
+        if rc != 0 {
+            eprintln!(
+                "oneios-audio: host volume: native speaker index 0 of {max}: set to maximum refused (status {rc}), \
+                 asked again at the next open"
+            );
+            return;
+        }
+        let mut hv = locked(host);
+        if hv.native_closed {
+            drop(hv);
+            let rc = aaudio.set_volume_index(index);
+            eprintln!(
+                "oneios-audio: host volume: native speaker index 0 of {max} set while the helper ended; put back \
+                 (status {rc})"
+            );
+            return;
+        }
+        if !hv.changed {
+            hv.found = index;
+            hv.max = max;
+            hv.set_to = max;
+            hv.native = true;
+            hv.changed = true;
+        }
+        eprintln!(
+            "oneios-audio: host volume: native speaker index was 0 of {max}; set to the maximum for the session \
+             (One UI's media volume was muted; iOS's volume applies in the guest); put back when the helper ends"
+        );
     }
 
     /// AudioSystem's speaker index and maximum can block in Binder. Never gate START, PCM
@@ -1174,7 +1228,9 @@ impl Helper {
             return;
         }
         let aaudio = Arc::clone(&self.aaudio);
-        *worker = xh_core::thread::spawn("audio-volume", move || Self::native_host_volume(&*aaudio)).ok();
+        let host = Arc::clone(&self.host_volume);
+        *worker =
+            xh_core::thread::spawn("audio-volume", move || Self::native_host_volume(&*aaudio, host.as_ref())).ok();
     }
 
     // ---- Hosted virtio-snd only (fix-audio-volume, 2026-11-22) ----------------------------------------------------
@@ -1192,7 +1248,7 @@ impl Helper {
     /// policy did not answer (system_server's audioserver still coming up, a refused set) is asked for again at the next
     /// open instead of being given up for the run (fix-audio-volume-restore, 2026-12-12).
     fn host_volume_full(&self) {
-        let mut hv = locked(&self.host_volume);
+        let mut hv = locked(self.host_volume.as_ref());
         if hv.done {
             return;
         }
@@ -1288,17 +1344,39 @@ impl Helper {
         );
     }
 
-    /// When the helper ends: the index it found back.
+    /// When the helper ends: the index it found back (native only if no later user change),
+    /// and mark the state closed so an in-flight native volume worker cannot leave a pin.
     fn host_volume_restore(&self) {
-        let mut hv = locked(&self.host_volume);
-        if hv.changed {
-            let rc = self.aaudio.set_volume_index(hv.found);
+        let state = {
+            let mut hv = locked(self.host_volume.as_ref());
+            let state = *hv;
+            *hv = HostVolume { native_closed: true, ..HostVolume::default() };
+            state
+        };
+        if !state.changed {
+            return;
+        }
+        if state.native {
+            let (rc, current) = self.aaudio.volume_index();
+            if rc == 0 && current == state.set_to {
+                let rc = self.aaudio.set_volume_index(state.found);
+                eprintln!(
+                    "oneios-audio: host volume: native speaker index {} put back to {} (status {rc})",
+                    state.set_to, state.found
+                );
+            } else {
+                eprintln!(
+                    "oneios-audio: host volume: native speaker index {} left at {} (status {rc}): changed after the pin",
+                    state.set_to, current
+                );
+            }
+        } else {
+            let rc = self.aaudio.set_volume_index(state.found);
             eprintln!(
                 "oneios-audio: host volume: One UI's media volume on the speaker put back to index {} of {} (status {rc})",
-                hv.found, hv.max
+                state.found, state.max
             );
         }
-        *hv = HostVolume::default();
     }
 
     /// AAudio_setMMapPolicy (process-wide, read at each open): whether it took.
