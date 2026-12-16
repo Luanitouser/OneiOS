@@ -18,8 +18,10 @@
 //!   (`0x0d/0x20`) HID service.
 
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use xh_core::evdev::{self, codes::*, InputEvent};
 use xh_core::{loge, logi};
@@ -41,6 +43,122 @@ pub const PEN_FLAG_IN_RANGE: u32 = 1 << 0;
 pub const PEN_FLAG_TOUCH: u32 = 1 << 1;
 pub const PEN_FLAG_BARREL: u32 = 1 << 2;
 pub const PEN_FLAG_ERASER: u32 = 1 << 3;
+
+/// Action triggered by a press of the S Pen's side button (BTN_STYLUS).
+///
+/// The host turns the press into the same HID button events the phone's hardware buttons send:
+/// consumer-control media/volume keys (0x0c) and the telephony-page Action Button (0x0b/0x2d),
+/// both delivered on the guest's consumer-control (buttons) HID service. Backboardd's button
+/// processor consumes them there; Mute/Unmute toggles the host speaker gain instead because iOS's
+/// button processor ignores the Consumer Mute usage on this service.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PenButtonAction {
+    #[default]
+    Off = 0,
+    ActionButton,
+    MediaPlayPause,
+    MediaNext,
+    MediaPrevious,
+    VolumeUp,
+    VolumeDown,
+    Mute,
+}
+
+impl PenButtonAction {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "off" | "none" => Some(Self::Off),
+            "action_button" => Some(Self::ActionButton),
+            "media_play_pause" => Some(Self::MediaPlayPause),
+            "media_next" => Some(Self::MediaNext),
+            "media_previous" => Some(Self::MediaPrevious),
+            "volume_up" => Some(Self::VolumeUp),
+            "volume_down" => Some(Self::VolumeDown),
+            "mute" => Some(Self::Mute),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "none",
+            Self::ActionButton => "action_button",
+            Self::MediaPlayPause => "media_play_pause",
+            Self::MediaNext => "media_next",
+            Self::MediaPrevious => "media_previous",
+            Self::VolumeUp => "volume_up",
+            Self::VolumeDown => "volume_down",
+            Self::Mute => "mute",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::ActionButton => "Action Button",
+            Self::MediaPlayPause => "Play/Pause",
+            Self::MediaNext => "Next Track",
+            Self::MediaPrevious => "Previous Track",
+            Self::VolumeUp => "Volume Up",
+            Self::VolumeDown => "Volume Down",
+            Self::Mute => "Mute/Unmute",
+        }
+    }
+
+    fn key(self) -> Option<(u32, u32)> {
+        match self {
+            Self::Off => None,
+            Self::ActionButton => Some((wire::PAGE_TELEPHONY, wire::USAGE_ACTION_BUTTON)),
+            Self::MediaPlayPause => Some((wire::PAGE_CONSUMER, wire::USAGE_PLAY_PAUSE)),
+            Self::MediaNext => Some((wire::PAGE_CONSUMER, wire::USAGE_NEXT_TRACK)),
+            Self::MediaPrevious => Some((wire::PAGE_CONSUMER, wire::USAGE_PREVIOUS_TRACK)),
+            Self::VolumeUp => Some((wire::PAGE_CONSUMER, wire::USAGE_VOLUME_UP)),
+            Self::VolumeDown => Some((wire::PAGE_CONSUMER, wire::USAGE_VOLUME_DOWN)),
+            // Host-side mute: iOS's button processor ignores the Consumer Mute usage on this HID
+            // service, so toggling the speaker gain gives a reliable mute/unmute for every stream.
+            Self::Mute => None,
+        }
+    }
+
+    fn hold(self) -> Duration {
+        Duration::from_millis(80)
+    }
+
+    fn from_u8(value: u8) -> Self {
+        match value {
+            1 => Self::ActionButton,
+            2 => Self::MediaPlayPause,
+            3 => Self::MediaNext,
+            4 => Self::MediaPrevious,
+            5 => Self::VolumeUp,
+            6 => Self::VolumeDown,
+            7 => Self::Mute,
+            _ => Self::Off,
+        }
+    }
+}
+
+static BUTTON_ACTION: AtomicU8 = AtomicU8::new(PenButtonAction::Off as u8);
+static BUTTON_READER_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PenButtonEvent {
+    Down,
+    Up,
+}
+
+pub fn button_action() -> PenButtonAction {
+    PenButtonAction::from_u8(BUTTON_ACTION.load(Ordering::SeqCst))
+}
+
+pub fn set_button_action(action: PenButtonAction) {
+    BUTTON_ACTION.store(action as u8, Ordering::SeqCst);
+}
+
+pub fn button_available() -> bool {
+    BUTTON_READER_ACTIVE.load(Ordering::SeqCst)
+}
 
 /// How pen frames are encoded onto `ikernel`'s panel link.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -155,6 +273,8 @@ struct PenBridgeInner {
     time_ns: u64,
     out: Vec<u8>,
     saw_touch: bool,
+    button_down: bool,
+    button_up: bool,
 }
 
 impl PenBridgeSink {
@@ -171,6 +291,8 @@ impl PenBridgeSink {
                 time_ns: 0,
                 out: Vec::new(),
                 saw_touch: false,
+                button_down: false,
+                button_up: false,
             }),
         }
     }
@@ -179,16 +301,20 @@ impl PenBridgeSink {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).time_ns = ns;
     }
 
-    pub fn drain(&self) -> (Vec<u8>, bool) {
+    pub fn drain(&self) -> (Vec<u8>, bool, bool, bool) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let bytes = std::mem::take(&mut st.out);
         let saw_touch = std::mem::replace(&mut st.saw_touch, false);
-        (bytes, saw_touch)
+        let button_down = std::mem::replace(&mut st.button_down, false);
+        let button_up = std::mem::replace(&mut st.button_up, false);
+        (bytes, saw_touch, button_down, button_up)
     }
 
     /// Produces a clean `Cancel` (in `TouchCompat`) or out-of-range `IDPN` (in `StylusWire`) if the pen was active.
     pub fn release_on_stop(&self, now_ns: u64) -> Vec<u8> {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.button_down = false;
+        st.button_up = false;
         let mut bytes = Vec::new();
         match st.mode {
             PenMode::TouchCompat => {
@@ -222,7 +348,17 @@ impl EventSink for PenBridgeSink {
             (EV_ABS, ABS_TILT_X) => st.cur.tilt_x = value,
             (EV_ABS, ABS_TILT_Y) => st.cur.tilt_y = value,
             (EV_KEY, BTN_TOUCH) => st.cur.touch = value != 0,
-            (EV_KEY, BTN_STYLUS) => st.cur.barrel = value != 0,
+            (EV_KEY, BTN_STYLUS) => {
+                let down = value != 0;
+                if down != st.cur.barrel {
+                    if down {
+                        st.button_down = true;
+                    } else {
+                        st.button_up = true;
+                    }
+                }
+                st.cur.barrel = down;
+            }
             (EV_KEY, BTN_TOOL_PEN) => {
                 st.pen_tool = value != 0;
                 st.cur.in_range = st.pen_tool || st.rubber_tool || st.cur.touch;
@@ -319,7 +455,12 @@ impl PenReader {
 
     /// Discovers the S Pen / stylus via [`crate::pen::lookup`] and starts forwarding events to `panel`.
     /// Returns `None` if no stylus input device is present on this phone.
-    pub fn start(panel: Arc<Panel>, cfg: PenConfig, on_touch: Box<dyn Fn() + Send + Sync>) -> Option<Self> {
+    pub fn start(
+        panel: Arc<Panel>,
+        cfg: PenConfig,
+        on_touch: Box<dyn Fn() + Send + Sync>,
+        on_mute: Box<dyn Fn() -> bool + Send>,
+    ) -> Option<Self> {
         let (device, skipped) = match pen::lookup() {
             Ok(found) => found,
             Err(why) => {
@@ -330,7 +471,7 @@ impl PenReader {
         if !skipped.is_empty() {
             logi!("ikernel: pen: {}", skipped);
         }
-        Self::start_device(device, panel, cfg, on_touch)
+        Self::start_device(device, panel, cfg, on_touch, on_mute)
     }
 
     /// Starts forwarding events from an already-opened [`Device`].
@@ -339,6 +480,7 @@ impl PenReader {
         panel: Arc<Panel>,
         cfg: PenConfig,
         on_touch: Box<dyn Fn() + Send + Sync>,
+        on_mute: Box<dyn Fn() -> bool + Send>,
     ) -> Option<Self> {
         if device.fd.is_none() {
             loge!("ikernel: pen: device {} has no open descriptor", device.path);
@@ -370,11 +512,20 @@ impl PenReader {
             touch::pen_mode_label(cfg.mode)
         );
 
+        let (button_tx, button_rx) = mpsc::channel::<PenButtonEvent>();
+        let button_panel = panel.clone();
+        if let Err(err) = std::thread::Builder::new()
+            .name("xh-ik-pen-btn".into())
+            .spawn(move || button_main(button_rx, button_panel, on_mute))
+        {
+            loge!("ikernel: pen: side button thread: {}", err);
+        }
         let thread = std::thread::Builder::new()
             .name("xh-ik-pen".into())
-            .spawn(move || read_main(device, rot, cfg, stop_rx, panel, on_touch))
+            .spawn(move || read_main(device, rot, cfg, stop_rx, panel, on_touch, button_tx))
             .map_err(|e| loge!("ikernel: pen thread: {}", e))
             .ok()?;
+        BUTTON_READER_ACTIVE.store(true, Ordering::SeqCst);
 
         Some(Self { device_name, device_path, mode: cfg.mode, stop, thread: Some(thread) })
     }
@@ -393,6 +544,7 @@ impl PenReader {
 
     /// Wakes the reader thread cleanly via eventfd, releases any active contact, and joins it.
     pub fn stop(&mut self) {
+        BUTTON_READER_ACTIVE.store(false, Ordering::SeqCst);
         let one: u64 = 1;
         // SAFETY: writes 8 bytes to our eventfd.
         unsafe { libc::write(self.stop.as_raw_fd(), (&raw const one).cast(), 8) };
@@ -427,6 +579,7 @@ fn read_main(
     stop: OwnedFd,
     panel: Arc<Panel>,
     on_touch: Box<dyn Fn() + Send + Sync>,
+    button_tx: mpsc::Sender<PenButtonEvent>,
 ) {
     touch::boost_input_thread();
     let raw_fd: RawFd = match device.fd.as_ref() {
@@ -479,18 +632,71 @@ fn read_main(
         }
         source.tick(now as i64);
 
-        let (bytes, saw_touch) = sink.drain();
+        let (bytes, saw_touch, button_down, button_up) = sink.drain();
         if !bytes.is_empty() {
             panel.send(&bytes);
             if saw_touch {
                 on_touch();
             }
         }
+        if button_down {
+            let _ = button_tx.send(PenButtonEvent::Down);
+        }
+        if button_up {
+            let _ = button_tx.send(PenButtonEvent::Up);
+        }
     }
 
     let cancel = sink.release_on_stop(xh_core::time::monotonic_ns());
     if !cancel.is_empty() {
         panel.send(&cancel);
+    }
+    // Release a held Action Button if the session ends while it is still down.
+    let _ = button_tx.send(PenButtonEvent::Up);
+}
+
+fn button_main(rx: mpsc::Receiver<PenButtonEvent>, panel: Arc<Panel>, on_mute: Box<dyn Fn() -> bool + Send>) {
+    let mut active_action: Option<PenButtonAction> = None;
+    while let Ok(event) = rx.recv() {
+        match event {
+            PenButtonEvent::Down => {
+                let action = button_action();
+                if action == PenButtonAction::Off || active_action.is_some() {
+                    continue;
+                }
+                if action == PenButtonAction::Mute {
+                    let muted = on_mute();
+                    logi!("ikernel: pen: side button -> Mute/Unmute (now {})", if muted { "muted" } else { "unmuted" });
+                    continue;
+                }
+                let Some((page, usage)) = action.key() else { continue };
+                if action == PenButtonAction::ActionButton {
+                    // Follow the physical hold: iOS's Action Button expects a press-and-hold, so send
+                    // key down now and release it when the S Pen side button is released.
+                    if panel.send(&wire::key(page, usage, true)) {
+                        active_action = Some(action);
+                        logi!("ikernel: pen: side button down -> {} ({})", action.label(), action.as_str());
+                    }
+                } else if panel.send(&wire::key(page, usage, true)) {
+                    std::thread::sleep(action.hold());
+                    if panel.send(&wire::key(page, usage, false)) {
+                        logi!("ikernel: pen: side button -> {} ({})", action.label(), action.as_str());
+                    }
+                }
+            }
+            PenButtonEvent::Up => {
+                let Some(action) = active_action.take() else { continue };
+                let Some((page, usage)) = action.key() else { continue };
+                if panel.send(&wire::key(page, usage, false)) {
+                    logi!("ikernel: pen: side button up -> {} ({})", action.label(), action.as_str());
+                }
+            }
+        }
+    }
+    if let Some(action) = active_action.take() {
+        if let Some((page, usage)) = action.key() {
+            let _ = panel.send(&wire::key(page, usage, false));
+        }
     }
 }
 
@@ -580,7 +786,7 @@ mod tests {
             ],
             1_000,
         );
-        let (bytes, saw) = sink.drain();
+        let (bytes, saw, _, _) = sink.drain();
         assert!(bytes.is_empty() && !saw, "hover must not emit fake finger down");
 
         // 2. Tip touches down -> IDTM + IDTC(slot 4, Down).
@@ -593,7 +799,7 @@ mod tests {
             ],
             2_000,
         );
-        let (bytes, saw) = sink.drain();
+        let (bytes, saw, _, _) = sink.drain();
         assert!(saw);
         let msgs = decode_client_msgs(&bytes);
         assert_eq!(msgs.len(), 2);
@@ -610,7 +816,7 @@ mod tests {
         // 3. Move while touching -> IDTC(slot 4, Move).
         sink.set_time_ns(3_000);
         src.feed(&[Event::new(3_000, EV_ABS, ABS_X, 7229), Event::new(3_000, EV_SYN, SYN_REPORT, 0)], 3_000);
-        let (bytes, saw) = sink.drain();
+        let (bytes, saw, _, _) = sink.drain();
         assert!(saw);
         let msgs = decode_client_msgs(&bytes);
         assert!(matches!(
@@ -629,7 +835,7 @@ mod tests {
             ],
             4_000,
         );
-        let (bytes, saw) = sink.drain();
+        let (bytes, saw, _, _) = sink.drain();
         assert!(!saw);
         let msgs = decode_client_msgs(&bytes);
         assert!(matches!(
@@ -640,7 +846,7 @@ mod tests {
         // 5. Leave range -> no duplicate Up.
         sink.set_time_ns(5_000);
         src.feed(&[Event::new(5_000, EV_KEY, BTN_TOOL_PEN, 0), Event::new(5_000, EV_SYN, SYN_REPORT, 0)], 5_000);
-        let (bytes, _) = sink.drain();
+        let (bytes, _, _, _) = sink.drain();
         assert!(bytes.is_empty());
 
         // 6. Tip down followed by stop -> release_on_stop emits Cancel.
@@ -684,7 +890,7 @@ mod tests {
             ],
             10_000,
         );
-        let (bytes, saw) = sink.drain();
+        let (bytes, saw, _, _) = sink.drain();
         assert!(saw);
         assert_eq!(bytes.len(), 20 + 40);
         assert_eq!(wire::ClientMsg::decode(&bytes[..20]), Ok(Some((wire::ClientMsg::Time(10_000), 20))));
@@ -705,12 +911,71 @@ mod tests {
             ],
             20_000,
         );
-        let (bytes, saw) = sink.drain();
+        let (bytes, saw, _, _) = sink.drain();
         assert!(saw);
         let rec = PenWireRecord::decode(bytes[20..60].try_into().unwrap()).unwrap();
         assert_eq!(rec.flags, PEN_FLAG_IN_RANGE | PEN_FLAG_TOUCH | PEN_FLAG_BARREL);
         assert!((rec.pressure - 1.0).abs() < 0.001);
         assert_eq!(rec.distance, 0.0);
+    }
+
+    #[test]
+    fn side_button_rising_edge_is_reported_once() {
+        let sink = Arc::new(PenBridgeSink::new(PenMode::StylusWire));
+        let mut src = Source::new(sink.clone(), s24u_pen_device(), 0, false);
+        src.period_ns = 0;
+
+        src.feed(
+            &[
+                Event::new(1_000, EV_ABS, ABS_X, 100),
+                Event::new(1_000, EV_ABS, ABS_Y, 100),
+                Event::new(1_000, EV_ABS, ABS_DISTANCE, 100),
+                Event::new(1_000, EV_KEY, BTN_TOOL_PEN, 1),
+                Event::new(1_000, EV_SYN, SYN_REPORT, 0),
+            ],
+            1_000,
+        );
+        let (_, _, down, up) = sink.drain();
+        assert!(!down && !up);
+
+        sink.set_time_ns(2_000);
+        src.feed(&[Event::new(2_000, EV_KEY, BTN_STYLUS, 1), Event::new(2_000, EV_SYN, SYN_REPORT, 0)], 2_000);
+        let (_, _, down, up) = sink.drain();
+        assert!(down && !up, "BTN_STYLUS down must trigger the side-button action");
+
+        sink.set_time_ns(3_000);
+        src.feed(&[Event::new(3_000, EV_ABS, ABS_X, 200), Event::new(3_000, EV_SYN, SYN_REPORT, 0)], 3_000);
+        let (_, _, down, up) = sink.drain();
+        assert!(!down && !up, "holding the side button must not repeat the action");
+
+        sink.set_time_ns(4_000);
+        src.feed(&[Event::new(4_000, EV_KEY, BTN_STYLUS, 0), Event::new(4_000, EV_SYN, SYN_REPORT, 0)], 4_000);
+        let (_, _, down, up) = sink.drain();
+        assert!(!down && up, "BTN_STYLUS up must report the release");
+        sink.set_time_ns(5_000);
+        src.feed(&[Event::new(5_000, EV_KEY, BTN_STYLUS, 1), Event::new(5_000, EV_SYN, SYN_REPORT, 0)], 5_000);
+        let (_, _, down, up) = sink.drain();
+        assert!(down && !up, "a second press triggers again");
+    }
+
+    #[test]
+    fn button_action_names_map_to_expected_usages() {
+        for (name, action, key) in [
+            ("none", PenButtonAction::Off, None),
+            ("action_button", PenButtonAction::ActionButton, Some((wire::PAGE_TELEPHONY, wire::USAGE_ACTION_BUTTON))),
+            ("media_play_pause", PenButtonAction::MediaPlayPause, Some((wire::PAGE_CONSUMER, wire::USAGE_PLAY_PAUSE))),
+            ("media_next", PenButtonAction::MediaNext, Some((wire::PAGE_CONSUMER, wire::USAGE_NEXT_TRACK))),
+            ("media_previous", PenButtonAction::MediaPrevious, Some((wire::PAGE_CONSUMER, wire::USAGE_PREVIOUS_TRACK))),
+            ("volume_up", PenButtonAction::VolumeUp, Some((wire::PAGE_CONSUMER, wire::USAGE_VOLUME_UP))),
+            ("volume_down", PenButtonAction::VolumeDown, Some((wire::PAGE_CONSUMER, wire::USAGE_VOLUME_DOWN))),
+            ("mute", PenButtonAction::Mute, None),
+        ] {
+            assert_eq!(PenButtonAction::parse(name), Some(action));
+            assert_eq!(action.as_str(), name);
+            assert_eq!(action.key(), key);
+        }
+        assert_eq!(PenButtonAction::parse("off"), Some(PenButtonAction::Off));
+        assert_eq!(PenButtonAction::parse("bogus"), None);
     }
 
     #[test]
