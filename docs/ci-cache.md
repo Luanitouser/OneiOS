@@ -78,7 +78,11 @@ whole job elapsed time; release package contents and verification are unchanged.
 
 The fixture suite also disables LTO when building its throwaway `0.0.0-test`
 Android binaries. It still compiles, stages and validates real ARM64 binaries,
-exercises the same refusal checks, and requires byte-for-byte reproducibility.
+exercises the same refusal checks, and requires two complete builds to produce
+byte-for-byte identical archives with normal release compression. Later
+synthetic variants use faster compression; both stage-reuse paths must still
+produce the same canonical tar stream. The faster encoder is refused for any
+version other than the synthetic v0.0.0-test.
 The existing production package job still builds and checks the normal
 LTO-enabled release artifacts on every applicable run.
 
@@ -99,3 +103,23 @@ executable is not distributed. The separate guest build, signing,
 architecture checks and artifact hashes are unchanged. Compare the timed
 host build and the complete Reims job on GitHub; a cache hit is not a
 substitute for either measurement.
+
+## Exact CLI reuse and APK test balance
+
+The CI Linux and Android CLI producers can restore the executable and a digest
+only on an exact input/toolchain hit. They verify the cache, then issue new
+same-run artifacts with the current commit record. The Android lane still runs
+the usual strip and ABI check, and its key includes the requested version,
+pinned NDK and compile epoch. Release and manual versioned builds still compile;
+only main CI seeds the exact caches. A miss uses the regular Cargo build.
+The non-distributed Linux orchestrator uses optimization level 1. The delivered
+Android executable still uses the unchanged release profile.
+
+The Linux APK script matrix applies a tracked test-only split from OneOS #30
+to the checked-out OneOS sources so the Samsung cases can run independently.
+The same job also applies a test-only watchdog limit to five fake tools,
+without changing Android’s real check deadlines or timeout coverage.
+The release APK and its pin do not use the patch. If the split is already in
+OneOS, or the upstream tests have changed and the patch no longer applies, the
+sharder discovers and verifies every test from the unchanged checkout. Remove
+the overlay when the split is in the tracked app branch.

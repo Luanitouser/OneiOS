@@ -125,7 +125,7 @@ jobs:
               runtime_changed=false apk_changed=false
               while IFS= read -r path; do
                 case "$path" in
-                  app|.github/scripts/check-apk.sh|.github/scripts/gradle-*.gradle|.github/scripts/apk-script-shards.mjs|.github/scripts/packages-token.sh)
+                  app|.github/scripts/check-apk.sh|.github/scripts/gradle-*.gradle|.github/scripts/apk-script-shards.mjs|.github/scripts/oneos-stage-shard.patch|.github/scripts/oneos-check-fake-watchdogs.patch|.github/scripts/packages-token.sh)
                     apk_changed=true ;;
                   .github/workflows/release.yml)
                     runtime_changed=true; apk_changed=true ;;
@@ -404,6 +404,7 @@ jobs:
       CARGO_PROFILE_RELEASE_DEBUG: '0'
       SETUP_QEMU: '0'
       CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cache Rust toolchain
@@ -416,7 +417,34 @@ jobs:
           SKIP_TOOL_BUILD: '1'
           RUST_HOST_ONLY: '1'
         run: .github/scripts/setup-build.sh
+      - name: Fingerprint the exact CI CLI
+        id: exact-cli-key
+        if: needs.plan.outputs.release != 'true'
+        run: |
+          set -euo pipefail
+          if key=$(.github/scripts/ci-cli-cache.sh key linux); then
+            echo "key=$key" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Restore a verified CLI from a trusted CI run
+        id: exact-cli-restore
+        if: steps.exact-cli-key.outputs.key != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-exact-linux-cli
+          key: ci-exact-cli-v1-linux-${{ runner.os }}-${{ runner.arch }}-${{ steps.exact-cli-key.outputs.key }}
+      - name: Verify the exact cached CLI
+        id: exact-cli
+        if: steps.exact-cli-restore.outputs.cache-hit == 'true'
+        env:
+          INPUT_KEY: ${{ steps.exact-cli-key.outputs.key }}
+        run: |
+          if .github/scripts/ci-cli-cache.sh valid "$RUNNER_TEMP/ci-exact-linux-cli" "$INPUT_KEY"; then
+            echo 'usable=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::warning::Exact CLI cache failed verification; rebuilding from source'
+          fi
       - name: Cache Cargo workspace build inputs
+        if: steps.exact-cli.outputs.usable != 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: tools/oneios-tool
@@ -426,15 +454,32 @@ jobs:
           env-vars: ImageOS CARGO_PROFILE_RELEASE
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Build the Linux oneios-tool once
+        env:
+          CACHED: ${{ steps.exact-cli.outputs.usable }}
+          INPUT_KEY: ${{ steps.exact-cli-key.outputs.key }}
         run: |
           set -euo pipefail
-          time cargo build --release --locked --manifest-path tools/oneios-tool/Cargo.toml -p oneios-tool
+          source=tools/oneios-tool/target/release/oneios-tool
+          if [ "$CACHED" = true ]; then
+            source="$RUNNER_TEMP/ci-exact-linux-cli/oneios-tool"
+          else
+            time cargo build --release --locked --manifest-path tools/oneios-tool/Cargo.toml -p oneios-tool
+            if [ -n "$INPUT_KEY" ]; then
+              .github/scripts/ci-cli-cache.sh record "$RUNNER_TEMP/ci-exact-linux-cli" "$INPUT_KEY" "$source"
+            fi
+          fi
           dst="$RUNNER_TEMP/ci-linux-oneios-tool"
           mkdir -p "$dst"
-          install -m 0755 tools/oneios-tool/target/release/oneios-tool "$dst/oneios-tool"
+          install -m 0755 "$source" "$dst/oneios-tool"
           git rev-parse HEAD > "$dst/commit"
           cd "$dst"
           sha256sum oneios-tool > oneios-tool.sha256
+      - name: Save exact CLI on trusted main push
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.exact-cli-key.outputs.key != '' && steps.exact-cli-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-exact-linux-cli
+          key: ${{ steps.exact-cli-restore.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-linux-oneios-tool
@@ -468,7 +513,34 @@ jobs:
         env:
           SKIP_TOOL_BUILD: '1'
         run: .github/scripts/setup-build.sh
+      - name: Fingerprint the exact CI CLI
+        id: exact-cli-key
+        if: needs.plan.outputs.release != 'true'
+        run: |
+          set -euo pipefail
+          if key=$(.github/scripts/ci-cli-cache.sh key android); then
+            echo "key=$key" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Restore a verified CLI from a trusted CI run
+        id: exact-cli-restore
+        if: steps.exact-cli-key.outputs.key != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-exact-android-cli
+          key: ci-exact-cli-v1-android-${{ runner.os }}-${{ runner.arch }}-${{ steps.exact-cli-key.outputs.key }}
+      - name: Verify the exact cached CLI
+        id: exact-cli
+        if: steps.exact-cli-restore.outputs.cache-hit == 'true'
+        env:
+          INPUT_KEY: ${{ steps.exact-cli-key.outputs.key }}
+        run: |
+          if .github/scripts/ci-cli-cache.sh valid "$RUNNER_TEMP/ci-exact-android-cli" "$INPUT_KEY"; then
+            echo 'usable=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::warning::Exact CLI cache failed verification; rebuilding from source'
+          fi
       - name: Cache Cargo workspace build inputs
+        if: steps.exact-cli.outputs.usable != 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: tools/oneios-tool
@@ -490,18 +562,35 @@ jobs:
           chmod 0755 oneios-tool
           echo "ONEIOS_TOOL=$PWD/oneios-tool" >> "$GITHUB_ENV"
       - name: Build and validate the release-profile Android CLI while Reims builds
+        env:
+          CACHED: ${{ steps.exact-cli.outputs.usable }}
+          INPUT_KEY: ${{ steps.exact-cli-key.outputs.key }}
         run: |
           set -euo pipefail
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/tools/oneios-tool/target"
+          source="$CARGO_TARGET_DIR/aarch64-linux-android/release/oneios-tool"
+          if [ "$CACHED" = true ]; then
+            source="$RUNNER_TEMP/ci-exact-android-cli/oneios-tool"
+            export ONEIOS_TOOL_ANDROID="$source"
+          fi
           "$ONEIOS_TOOL" build package phone-tool "$VERSION" "$RUNNER_TEMP/phone-tool-stage"
+          if [ "$CACHED" != true ] && [ -n "$INPUT_KEY" ]; then
+            .github/scripts/ci-cli-cache.sh record "$RUNNER_TEMP/ci-exact-android-cli" "$INPUT_KEY" "$source"
+          fi
           dst="$RUNNER_TEMP/ci-android-phone-tool"
           mkdir -p "$dst"
           # Pass the original ELF so runtime packaging still performs its normal strip and validation.
-          install -m 0755 "$CARGO_TARGET_DIR/aarch64-linux-android/release/oneios-tool" "$dst/oneios-tool"
+          install -m 0755 "$source" "$dst/oneios-tool"
           git rev-parse HEAD > "$dst/commit"
           cd "$dst"
           printf '%s\n' "$VERSION" > version
           sha256sum oneios-tool > oneios-tool.sha256
+      - name: Save exact CLI on trusted main push
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.exact-cli-key.outputs.key != '' && steps.exact-cli-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-exact-android-cli
+          key: ${{ steps.exact-cli-restore.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-android-phone-tool
@@ -1235,6 +1324,21 @@ jobs:
           test "$(git -C app rev-parse HEAD)" = "$APP_COMMIT"
           branch=$(git config -f .gitmodules submodule.app.branch)
           printf 'branch=%s\ncommit=%s\n' "$branch" "$APP_COMMIT" >> "$GITHUB_OUTPUT"
+      # Carry test-only fixes until the OneOS branch contains them.
+      - name: Split Samsung staging cases and bound fake tool watchdogs
+        run: |
+          set -euo pipefail
+          for name in oneos-stage-shard.patch oneos-check-fake-watchdogs.patch; do
+            patch="$GITHUB_WORKSPACE/.github/scripts/$name"
+            test -s "$patch"
+            if git -C app apply --check "$patch"; then
+              git -C app apply "$patch"
+            elif git -C app apply --reverse --check "$patch"; then
+              echo "OneOS already includes $name"
+            else
+              echo "::notice::OneOS changed; running its own tests unchanged for $name"
+            fi
+          done
       - name: Which token reads tribalfs' packages
         env:
           RUN_TOKEN: ${{ secrets.GITHUB_TOKEN }}

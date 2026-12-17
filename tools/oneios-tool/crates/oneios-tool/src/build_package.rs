@@ -1050,6 +1050,15 @@ fn package(root: &Path, version: &str, with_gunyah: bool, with_ikernel: bool) ->
     if test_stage.is_some() && (version != "0.0.0-test" || with_gunyah || with_ikernel) {
         return fail("ONEIOS_PACKAGE_TEST_STAGE is only for the default 0.0.0-test host fixture");
     }
+    // Narrow synthetic-test speedup; real artifacts always use the normal encoder profile.
+    let compression = if enabled("ONEIOS_PACKAGE_TEST_FAST_ZSTD") {
+        if version != "0.0.0-test" {
+            return fail("ONEIOS_PACKAGE_TEST_FAST_ZSTD is only for 0.0.0-test");
+        }
+        "-1"
+    } else {
+        "-19"
+    };
     require_program("zstd")?;
     require_program("git")?;
     let ndk = ndk()?;
@@ -1139,7 +1148,7 @@ fn package(root: &Path, version: &str, with_gunyah: bool, with_ikernel: bool) ->
     pack::archive(&stage, &list, &epoch, &tar).map_err(pack_error)?;
     let archive = out.join(format!("{name}.tar.zst"));
     checked(
-        Command::new("zstd").args(["-q", "-19", &format!("-T{workers}"), "-f", "-o"]).arg(&archive).arg(&tar),
+        Command::new("zstd").args(["-q", compression, &format!("-T{workers}"), "-f", "-o"]).arg(&archive).arg(&tar),
         "zstd runtime package",
     )?;
     let archive_hash = write_sum(&out, &format!("{name}.tar.zst"))?;
