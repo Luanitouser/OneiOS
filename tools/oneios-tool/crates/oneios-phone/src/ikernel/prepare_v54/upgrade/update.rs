@@ -172,7 +172,8 @@ mod tests {
             r#"<?xml version="1.0"?><plist version="1.0"><dict><key>ProductBuildVersion</key><string>24B156</string></dict></plist>"#,
         )
         .unwrap();
-        let tree = root.join(super::super::super::TREE);
+        let tree = root.join(guest::TREE);
+        fs::create_dir_all(tree.parent().unwrap()).unwrap();
         fs::write(&tree, b"device tree fixture").unwrap();
         let (size, hash) = oneios_common::sha256_file(&tree).unwrap();
         let pinned = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../profiles/ios-27.3-iPhone18,2.toml");
