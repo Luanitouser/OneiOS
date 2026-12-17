@@ -47,3 +47,10 @@ When comparing warm performance, check both the restored key and the host
 oneios-tool and Android package build durations. A restore alone does not prove
 that Cargo reused every crate; link steps and changed version inputs can still
 require work.
+
+The two Linux package jobs compile their host-only `oneios-tool` without
+link-time optimization in the host build step. The override does not persist
+to the package or test step: Android runtime and phone CLI builds still use
+their normal release profiles. Cargo checks the changed host profile when
+restoring compatible older cache entries. Compare the host compile and the
+whole job elapsed time; release package contents and verification are unchanged.
