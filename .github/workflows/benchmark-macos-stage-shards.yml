@@ -85,8 +85,6 @@ jobs:
           fi
           mkdir -p "$GRADLE_USER_HOME/init.d"
           cp .github/scripts/gradle-central.gradle "$GRADLE_USER_HOME/init.d/"
-      - name: Prepare signed guest fixture as in the baseline
-        run: app/scripts/build-guest-manager.sh --debug
       - name: Run only assigned stage cases on the production macOS shell PATH
         timeout-minutes: 14
         working-directory: app/app-android
