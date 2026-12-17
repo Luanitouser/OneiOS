@@ -512,6 +512,11 @@ checks still run there.
 | `links` | `runtime/package/elf-check-test.sh`, the link rule and the check of the next section (needs the NDK) |
 | `package` | `runtime/package/test.sh` (needs the NDK) |
 
+On emulated hosts, both ARM64 test launchers default to a 1 TiB QEMU guest address reservation
+(`QEMU_RESERVED_VA=0x10000000000`). This reserves addresses, not physical memory, and confines the forked task
+stub’s inherited-address cleanup to guest mappings. An explicit reservation override is still honored; native ARM64
+execution and phone runtime settings are unchanged.
+
 A part that ends with exit 0 but skipped something shows the first "skipped" line. The exit code is 1 when a part
 failed. `runtime/tests/host.sh` is the shorter set CI runs (CI runs every executable `*/tests/host.sh`): the
 `workspace` and `lint` parts and `check-arm64.sh smoke check` when the NDK and `qemu-aarch64` are there (skipped with a

@@ -44,7 +44,11 @@ case "$(uname -s)/$(uname -m)" in
   # QEMU is a path here; a caller that only means "run the boot part" sets QEMU=1, which is not a binary:
   # fall back to the one on PATH (NoNameBuilder/OneiOS f7867136).
   *) if [ -n "${QEMU:-}" ] && [ -x "${QEMU}" ]; then run=$QEMU; else run=$(command -v qemu-aarch64 || true); fi
-     [ -n "$run" ] || { echo "check-arm64: qemu-aarch64 not installed: skipped"; exit 0; } ;;
+     [ -n "$run" ] || { echo "check-arm64: qemu-aarch64 not installed: skipped"; exit 0; }
+     # The forked task stub unmaps the inherited address space. Reserve a guest-only VA arena so QEMU
+     # replaces those ranges inside the arena instead of forwarding broad unmaps into its own address space.
+     # 1 TiB includes the task stub at 0x7e00000000 and the lower kernel/RAM windows; it allocates no RAM.
+     export QEMU_RESERVED_VA=${QEMU_RESERVED_VA:-0x10000000000} ;;
 esac
 # One thread of each of the fastest cores: cpuinfo_max_freq within 10% of the top, the first CPU of its siblings.
 fast_cpus() {
