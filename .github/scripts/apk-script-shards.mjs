@@ -48,15 +48,28 @@ function plan(tests) {
   return shards.map((s) => s.cases);
 }
 
-function result(xml, klass) {
+// These pre-existing integration tests require a separately supplied native
+// tool or firmware profile. Never allow a skip with all its fixtures requested.
+const optional = new Map([
+  ["OneiosScriptTest.confAgainstTheRealTool", ["ONEIOS_TOOL_CONF"]],
+  ["OneiosScriptTest.makeIOSImageRunsTheAppsRequestsAgainstTheRealTool", ["ONEIOS_TOOL_SERVE"]],
+  ["OneiosScriptTest.theKernelUpdateFetchesFromAppleDecodesAndCachesOnThePhone", ["ONEIOS_TOOL_SERVE", "ONEIOS_PROFILE"]],
+]);
+
+function result(xml, klass, env = process.env) {
   const entries = [...xml.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)];
   assert.equal(entries.length, [...xml.matchAll(/<testcase\b/g)].length, "Unparsed testcase");
   return entries.map(([, attrs, body]) => {
-    assert(!/<(?:failure|error|skipped)\b/.test(body ?? ""), "Failed or skipped " + attrs);
+    assert(!/<(?:failure|error)\b/.test(body ?? ""), "Failed " + attrs);
     const name = attrs.match(/\bname="(\w+)"/)?.[1];
     const foundClass = attrs.match(/\bclassname="([^"]+)"/)?.[1];
     assert(name && foundClass === pkg + "." + klass, "Unexpected testcase: " + attrs);
-    return klass + "." + name;
+    const test = klass + "." + name;
+    if (/<skipped\b/.test(body ?? "")) {
+      assert(optional.get(test)?.some((key) => !env[key]), "Unexpected skipped test: " + test);
+      console.log("Optional integration fixture not supplied: " + test);
+    }
+    return test;
   });
 }
 
@@ -68,6 +81,14 @@ if (mode === "self-test") {
   const attrs = 'name="test" classname="' + pkg + '.' + classes[0] + '"';
   assert.deepEqual(result("<testcase " + attrs + "/>", classes[0]), [classes[0] + ".test"]);
   assert.throws(() => result("<testcase " + attrs + "><skipped/></testcase>", classes[0]));
+  for (const [test, vars] of optional) {
+    const [klass, method] = test.split(".");
+    const xml = '<testcase name="' + method + '" classname="' + pkg + '.' + klass + '"><skipped/></testcase>';
+    assert.deepEqual(result(xml, klass, {}), [test]);
+    const supplied = Object.fromEntries(vars.map((key) => [key, "/fixture"]));
+    assert.throws(() => result(xml, klass, supplied));
+    assert.throws(() => result(xml.replace("<skipped/>", "<failure/>"), klass, {}));
+  }
 } else {
   assert(/^[0-9]$/.test(index ?? ""), "Invalid shard index");
   const paths = "core/root/src/test/kotlin/" + pkg.replaceAll(".", "/") + "/";
@@ -82,7 +103,7 @@ if (mode === "self-test") {
       const xml = readFileSync("core/root/build/test-results/testDebugUnitTest/TEST-" + pkg + "." + klass + ".xml", "utf8");
       assert.deepEqual(result(xml, klass).sort(), assigned.sort(), "Missing, extra or repeated " + klass + " result");
     }
-    console.log("Verified " + expected.length + " passed shell tests on shard " + index);
+    console.log("Verified " + expected.length + " shell test results on shard " + index);
   } else {
     throw new Error("Expected list or verify");
   }
