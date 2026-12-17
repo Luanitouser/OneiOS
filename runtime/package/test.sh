@@ -128,6 +128,19 @@ rc=0; "${FIXTURE_PACKAGE[@]}" 1.0.0 > "$T/log" 2>&1 || rc=$?
   { cat "$T/log"; fail "test fixture accepted for a release version: exit $rc"; }
 ok "fixture package matches the full build and is refused for releases"
 
+# Exercise the release CI's separate Hosted XNU staging path with the same bare
+# stage and ARM64 CLI. The bytes must match the two packages built from source.
+PREBUILT_PACKAGE=(env "ONEIOS_HOSTED_RUNTIME_STAGE=$T/runtime-base" "ONEIOS_TOOL_ANDROID=$T/phone-tool" "${PACKAGE[@]}")
+"${PREBUILT_PACKAGE[@]}" "$V" > "$T/log" 2>&1 || { cat "$T/log"; fail "package from prebuilt Hosted XNU"; }
+[ "$first" = "$(cut -d' ' -f1 "$P.sha256")" ] || fail "prebuilt Hosted XNU changed the baseline package"
+rc=0; ONEIOS_HOSTED_RUNTIME_STAGE=$T/missing ONEIOS_TOOL_ANDROID=$T/phone-tool "${PACKAGE[@]}" "$V" > "$T/log" 2>&1 || rc=$?
+[ "$rc" = 1 ] && grep -q 'needs executable bin/xnuhost' "$T/log" ||
+  { cat "$T/log"; fail "invalid prebuilt Hosted XNU stage accepted: exit $rc"; }
+rc=0; env -u IKERNEL_DIR "${PREBUILT_PACKAGE[@]}" --with-ikernel "$V" > "$T/log" 2>&1 || rc=$?
+[ "$rc" = 1 ] && grep -q 'with --with-ikernel also requires IKERNEL_DIR' "$T/log" ||
+  { cat "$T/log"; fail "prebuilt Hosted XNU accepted without iKernel inputs: exit $rc"; }
+ok "prebuilt Hosted XNU matches the full build and fails closed"
+
 # 3. Refusals: exit 3 and no package left behind for that version.
 refuse() { # NAME, then a command that fills $T/extra
   local name=$1; shift

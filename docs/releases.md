@@ -691,7 +691,7 @@ Xcode. Pull requests, release tags and manual release runs still require freshly
   trusted main pushes save them. A cold run does not establish the warm timing.
 - **runtime** uses the pinned NDK (`28.2.13676358`), Rust and pinned reference caches. The Ubuntu 24.04 jobs resolve
   QEMU and Turnip tools from Ubuntu's package sources so unrelated mirrors cannot block those installs.
-  `linux-tool` compiles the non-LTO Linux builder once. Both packaging jobs and the Android CLI producer use the
+  `linux-tool` compiles the non-LTO Linux builder once. The package jobs, Hosted XNU and the Android CLI producer use the
   same-run artifact after checking its checksum and commit. The Android CLI producer cross-compiles with the normal
   release profile as soon as that builder is ready, independently of the Reims Mac job. Runtime packaging verifies
   the Android artifact's checksum, commit and requested version, then applies its usual strip and ELF checks. The
@@ -699,8 +699,8 @@ Xcode. Pull requests, release tags and manual release runs still require freshly
   compile for their own profiles or platforms.
   The parallel `package-tests` job runs `runtime/package/test.sh`; the `runtime-package` job fetches the kernel
   archives from every pin in `kernel/release-kernel.txt` plus the SHA-256-pinned guest plug-ins defined in
-  `.github/release-guest-pin.txt`, builds the Android GPU components [as described here](building.md#native-runtime-build-ikernel-and-phone-ikernel),
-  packages with `IKERNEL_DIR="$PWD/out/ikernel" oneios-tool build package --with-ikernel <version>`, verifies `drm2kgsl`,
+  `.github/release-guest-pin.txt`, verifies the same-run Hosted XNU stage and Android GPU components [as described here](building.md#native-runtime-build-ikernel-and-phone-ikernel),
+  built in parallel, then packages with `IKERNEL_DIR="$PWD/out/ikernel" oneios-tool build package --with-ikernel <version>`, verifies `drm2kgsl`,
   `runtime/package/elf-check.sh`, archive members, and `.github/scripts/check-phone-tool.sh <version>`, and uploads the
   `oneios-runtime` artifact (`.tar.zst`, `.sha256`, `.runtime.json`, `oneios-tool-<version>-android-arm64`).
   Both the runtime job and publish job reject missing kernels, Adreno/camera bundles, GPU addons, and A56 Metal/GL.

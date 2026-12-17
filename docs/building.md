@@ -442,6 +442,8 @@ oneios-tool build package 0.1.0-dev      # -> out/release/oneios-runtime-0.1.0-d
                                   #    METAL_BOOT_ADDON=1 (release.sh sets it): each Metal folder's NativeAdrenoMetal.gpuaddon
                                   #    also as kernel/gpuaddon, kernel/<build>/gpuaddon: xnuhost's boot addon for an older
                                   #    image of that build (gpu.md, issue #86)
+# CI can pass ONEIOS_HOSTED_RUNTIME_STAGE=DIR from the verified same-checkout
+# build runtime job; use IKERNEL_DIR too when packaging both runtimes.
 runtime/package/elf-check.sh DIR  # can Android load every library and dynamic helper under DIR? (a stage, or one file)
 runtime/host-tests.sh             # every host test of the runtime, one summary line per part (below)
 runtime/build.sh --test           # the same as runtime/host-tests.sh

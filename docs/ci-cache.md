@@ -34,9 +34,16 @@ the effective build tools after setup.
 Neither cache stores the packaged runtime or the signed iOS guest. A cache
 miss is a normal source build, not a reason to skip a check.
 
+## Hosted XNU stage
+
+Hosted XNU builds in parallel with Android iKernel and the Android phone CLI.
+Final packaging consumes their artifacts from this run after checking each
+commit and digest. It still stages the pinned kernel and guest inputs and
+verifies the resulting archive. Only compiler outputs are cached across runs.
+
 ## Parallel package tests
 
-The existing package suite starts as soon as the workflow plan succeeds,
+The existing package suite starts as soon as the same-run Linux CLI is ready,
 alongside macOS Reims. It never reads the Mac build artifacts. Its cache is
 separate from production packaging because the test suite builds a synthetic
 version. The existing `runtime` check passes only if both the package suite
@@ -78,9 +85,10 @@ LTO-enabled release artifacts on every applicable run.
 ## Shared Linux CLI
 
 The Linux producer builds its host CLI without downloading the Android NDK or
-adding Rust cross targets. The Android and package runners still select the
+adding Rust cross targets. The Android build runners still select the
 pinned NDK and their own Rust targets. They use the same-run Linux CLI after
-checkout and SHA-256 verification rather than compiling their own copies.
+checkout and SHA-256 verification rather than compiling their own copies. The
+final assembly job uses the NDK tools for ELF verification without Rust setup.
 
 ## macOS Reims host compiler
 

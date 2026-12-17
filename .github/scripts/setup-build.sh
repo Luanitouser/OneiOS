@@ -41,6 +41,10 @@ if [ "${RUST_HOST_ONLY:-0}" != 1 ]; then
   export ANDROID_NDK_ROOT="$NDK"
   echo "Verified NDK $NDK_REVISION at $NDK"
 fi
+# Assembly validates Android ELFs with the NDK but does not compile Rust.
+if [ "${SETUP_RUST:-1}" = 0 ]; then
+  exit 0
+fi
 install_stable_toolchain() {
   local rustup_log rustup_status rustup_details
   rustup_log=$(mktemp)
