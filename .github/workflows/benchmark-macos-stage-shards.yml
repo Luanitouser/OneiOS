@@ -1,0 +1,144 @@
+# Temporary benchmark of macOS staging shards. Do not merge.
+name: Benchmark macOS staging shards
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/benchmark-macos-stage-shards.yml'
+      - '.github/scripts/benchmark-stage-shards.mjs'
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: macos-stage-shard-benchmark-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  # Exact app commit measured by the unsplit OneOS #29 benchmark.
+  APP_SHA: 11537a4188cf31e5a857b30d5f8eaaa0f85d2e9b
+
+jobs:
+  plan:
+    if: github.repository == 'akshaynexus/OneiOS' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'ci/benchmark-macos-stage-shards'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: akshaynexus/OneOS
+          ref: ${{ env.APP_SHA }}
+          path: app
+          persist-credentials: false
+      - name: Verify the exact app commit and stage method inventory
+        run: |
+          set -euo pipefail
+          test "$(git -C app rev-parse HEAD)" = "$APP_SHA"
+          node .github/scripts/benchmark-stage-shards.mjs plan app/app-android/core/root/src/test/kotlin/com/fahadali/oneos/core/root/StageScriptTest.kt
+
+  macos-stage:
+    needs: plan
+    runs-on: xcode-27
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: akshaynexus/OneOS
+          ref: ${{ env.APP_SHA }}
+          path: app
+          persist-credentials: false
+      - name: Which token reads tribalfs' packages
+        env:
+          RUN_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SECRET_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
+          SECRET_USER: ${{ secrets.GH_PACKAGES_USER }}
+        run: .github/scripts/packages-token.sh
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+          cache-read-only: true
+      - name: Android SDK platform 37 and Maven config
+        run: |
+          set -euo pipefail
+          if [ ! -d "$ANDROID_HOME/platforms/android-37.0" ] || [ ! -d "$ANDROID_HOME/build-tools/37.0.0" ]; then
+            sdkmanager=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | tail -n 1)
+            yes | "$sdkmanager" --licenses > /dev/null || true
+            "$sdkmanager" "platforms;android-37.0" "build-tools;37.0.0"
+          fi
+          mkdir -p "$GRADLE_USER_HOME/init.d"
+          cp .github/scripts/gradle-central.gradle "$GRADLE_USER_HOME/init.d/"
+      - name: Prepare signed guest fixture as in the baseline
+        run: app/scripts/build-guest-manager.sh --debug
+      - name: Run only assigned stage cases on the production macOS shell PATH
+        timeout-minutes: 14
+        working-directory: app/app-android
+        run: |
+          set -euo pipefail
+          pin=$(git rev-parse HEAD)
+          node "$GITHUB_WORKSPACE/.github/scripts/benchmark-stage-shards.mjs" filters "$SHARD" "$pin" > "$RUNNER_TEMP/stage-filters"
+          # Do not time a Gradle test-result cache hit; still restore compilation caches.
+          cat > "$RUNNER_TEMP/benchmark-fresh-test.gradle" <<'GRADLE'
+          gradle.beforeProject { project ->
+              project.tasks.withType(Test).configureEach {
+                  outputs.upToDateWhen { false }
+                  outputs.doNotCacheIf("benchmark actually executes the fixture") { true }
+              }
+          }
+          GRADLE
+          filters=()
+          while IFS= read -r method; do filters+=(--tests "$method"); done < "$RUNNER_TEMP/stage-filters"
+          test "${#filters[@]}" -gt 0
+          PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -Ev '^(/opt/homebrew|/usr/local)(/|$)' | paste -sd: -)
+          export PATH
+          echo "macOS $(sw_vers -productVersion), sh: $(ls -l /bin/sh | awk '{print $NF}'), stat: $(command -v stat)"
+          time ./gradlew --parallel --build-cache --max-workers="$(sysctl -n hw.ncpu)" --console=plain \
+            --init-script "$RUNNER_TEMP/benchmark-fresh-test.gradle" \
+            --init-script "$GITHUB_WORKSPACE/.github/scripts/gradle-test-events.gradle" \
+            :core:root:testDebugUnitTest "${filters[@]}"
+      - name: Verify exact case results and the app pin
+        run: |
+          node .github/scripts/benchmark-stage-shards.mjs verify "$SHARD" \
+            app/app-android/core/root/build/test-results/testDebugUnitTest/TEST-com.fahadali.oneos.core.root.StageScriptTest.xml \
+            "$(git -C app rev-parse HEAD)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-stage-${{ matrix.shard }}
+          path: verified-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  verify-stage-benchmark:
+    needs: macos-stage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: verified-stage-*
+          merge-multiple: true
+          path: verified
+      - name: Fail unless all 91 cases passed exactly once
+        run: |
+          set -euo pipefail
+          node .github/scripts/benchmark-stage-shards.mjs summarize verified | tee -a "$GITHUB_STEP_SUMMARY"
