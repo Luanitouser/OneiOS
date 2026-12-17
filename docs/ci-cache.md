@@ -104,6 +104,19 @@ architecture checks and artifact hashes are unchanged. Compare the timed
 host build and the complete Reims job on GitHub; a cache hit is not a
 substitute for either measurement.
 
+### Verified guest reuse for maintainer PRs
+
+A repository-owner PR from this repository targeting `main` can restore an
+already-verified main guest cache on Linux when all guest producer inputs
+match. The comparison uses Git's synthetic PR merge commit and the existing
+guest fingerprint, ignoring only the standalone package command source and the CLI README.
+A missing or corrupt cache fails the runtime gate rather than silently
+falling back to the Mac runner on this lane. Forks and release runs do not use
+this lane, and guest input changes keep the fresh producer. This reuses the
+signed files, not the SDK, and does not replace a fresh Linux iOS build.
+After merge, main can compare its previous commit the same way, verify the
+existing cache on Linux, and seed the new exact key for later runs.
+
 ## Exact CLI reuse and APK test balance
 
 The CI Linux and Android CLI producers can restore the executable and a digest

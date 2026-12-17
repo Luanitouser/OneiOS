@@ -3,7 +3,7 @@
 #
 #   plan ──┬── checks       (ubuntu-24.04, ~20s) submodule guard, tracked-files, invariants, bash -n, shellcheck, cargo fmt --check
 #          ├── host-test-shards (ubuntu-24.04)  parallel host checks, then the existing host-tests verdict
-#          ├── reims-cache / reims              verified native guest reuse on main, otherwise a fresh Xcode build
+#          ├── reims-cache / reims              verified guest reuse on Linux, otherwise a fresh Xcode build
 #          ├── linux-tool / android-phone-tool builds current-run CLI artifacts on Linux
 #          ├── package-tests (ubuntu-24.04)      package reproducibility, manifest, and refusal tests
 #          ├── ikernel-android                  builds Android native binaries independently of Mac Reims
@@ -68,6 +68,8 @@ jobs:
       refs_key: ${{ steps.plan.outputs.refs_key }}
       guest_cache_key: ${{ steps.plan.outputs.guest_cache_key }}
       guest_toolchain: ${{ steps.plan.outputs.guest_toolchain }}
+      guest_reuse_required: ${{ steps.plan.outputs.guest_reuse_required }}
+      guest_cache_parent_key: ${{ steps.plan.outputs.guest_cache_parent_key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -149,11 +151,30 @@ jobs:
             printf 'app_commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
           fi
           refs_key=$(awk '$1=="virglrenderer" || $1=="XnuPrelink" || $1=="XnuPrelink-kb-fixtures" {print $1 "-" substr($3,1,12)}' scripts/setup/get-references.sh | paste -sd- -)
-          # Never reuse signed guest files for releases or PRs.
-          if [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ] && [ "$release" = false ] && [ "$runtime" = true ]; then
-            guest_key=$(bash .github/scripts/reims-guest-cache.sh key)
-            guest_toolchain=$(bash .github/scripts/reims-guest-cache.sh expected)
-            printf 'guest_cache_key=%s\nguest_toolchain=%s\n' "$guest_key" "$guest_toolchain" >> "$GITHUB_OUTPUT"
+          # Releases and forks never restore signed guest files.
+          if [ "$release" = false ] && [ "$runtime" = true ]; then
+            guest_key=
+            guest_reuse_required=false
+            if [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then
+              guest_key=$(bash .github/scripts/reims-guest-cache.sh key)
+              if parent_key=$(bash .github/scripts/reims-guest-ci-reuse.sh "${base:-}" "$GITHUB_SHA") && [ "$parent_key" != "$guest_key" ]; then
+                printf 'guest_cache_parent_key=%s\n' "$parent_key" >> "$GITHUB_OUTPUT"
+              fi
+            elif [ "$EVENT" = pull_request ] &&
+                 jq -e --arg repo "$REPO" '
+                   .pull_request.base.ref == "main" and .pull_request.base.repo.full_name == $repo and
+                   .pull_request.head.repo.full_name == $repo and .pull_request.user.login == .repository.owner.login
+                 ' "$GITHUB_EVENT_PATH" >/dev/null &&
+                 guest_key=$(bash .github/scripts/reims-guest-ci-reuse.sh "${base:-}" "$GITHUB_SHA"); then
+              guest_reuse_required=true
+            else
+              guest_key=
+            fi
+            if [ -n "$guest_key" ]; then
+              guest_toolchain=$(bash .github/scripts/reims-guest-cache.sh expected)
+              printf 'guest_cache_key=%s\nguest_toolchain=%s\nguest_reuse_required=%s\n' \
+                "$guest_key" "$guest_toolchain" "$guest_reuse_required" >> "$GITHUB_OUTPUT"
+            fi
           fi
           echo "release=$release publish=$publish version=$version runtime=$runtime apk=$apk refs_key=$refs_key"
           {
@@ -358,6 +379,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       available: ${{ steps.forward.outcome == 'success' }}
+      reused_parent: ${{ steps.restore-parent.outputs.cache-hit == 'true' && steps.forward.outcome == 'success' }}
     steps:
       - name: Restore guest files verified on main
         id: restore
@@ -366,9 +388,17 @@ jobs:
         with:
           path: out/ikernel/guest
           key: ${{ needs.plan.outputs.guest_cache_key }}
+      - name: Restore the exact equivalent previous main cache
+        id: restore-parent
+        if: needs.plan.outputs.guest_cache_parent_key != '' && steps.restore.outcome == 'success' && steps.restore.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: out/ikernel/guest
+          key: ${{ needs.plan.outputs.guest_cache_parent_key }}
       - name: Verify cached guest manifests
         id: verify
-        if: steps.restore.outcome == 'success' && steps.restore.outputs.cache-hit == 'true'
+        if: (steps.restore.outcome == 'success' && steps.restore.outputs.cache-hit == 'true') || (steps.restore-parent.outcome == 'success' && steps.restore-parent.outputs.cache-hit == 'true')
         continue-on-error: true
         working-directory: out/ikernel/guest
         run: |
@@ -386,10 +416,16 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: Reject missing or invalid guest artifacts on the Linux-only lane
+        if: always() && needs.plan.outputs.guest_reuse_required == 'true' && steps.forward.outcome != 'success'
+        run: |
+          echo "::error::No verified exact main guest cache. Runtime coverage is still required."
+          exit 1
+
   reims:
     needs: [plan, reims-cache]
-    # A cache miss, failing probe, or ineligible run must use the fresh Mac build.
-    if: ${{ always() && !cancelled() && needs.plan.outputs.runtime == 'true' && (needs.reims-cache.result != 'success' || needs.reims-cache.outputs.available != 'true') }}
+    # Fresh guest builds and ordinary main cache misses still use the pinned producer.
+    if: ${{ always() && !cancelled() && needs.plan.outputs.runtime == 'true' && needs.plan.outputs.guest_reuse_required != 'true' && (needs.reims-cache.result != 'success' || needs.reims-cache.outputs.available != 'true') }}
     uses: ./.github/workflows/metal-plugin.yml
     with:
       reims_only: true
@@ -1092,6 +1128,13 @@ jobs:
         run: echo "::notice::Guest files verified; not cached because the producer toolchain differs from the cache pin."
       - name: Save only verified guest files from a fresh main build
         if: needs.plan.outputs.guest_cache_key != '' && needs.reims.result == 'success' && needs.reims.outputs.guest_toolchain == needs.plan.outputs.guest_toolchain
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: out/ikernel/guest
+          key: ${{ needs.plan.outputs.guest_cache_key }}
+      - name: Seed the current main guest key after verified parent reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.reims.result == 'skipped' && needs.reims-cache.outputs.reused_parent == 'true'
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
