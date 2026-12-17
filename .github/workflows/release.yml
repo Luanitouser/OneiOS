@@ -59,6 +59,7 @@ jobs:
       apk: ${{ steps.plan.outputs.apk }}
       refs_key: ${{ steps.plan.outputs.refs_key }}
       guest_cache_key: ${{ steps.plan.outputs.guest_cache_key }}
+      guest_toolchain: ${{ steps.plan.outputs.guest_toolchain }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -132,11 +133,11 @@ jobs:
             fi
           fi
           refs_key=$(awk '$1=="virglrenderer" || $1=="XnuPrelink" || $1=="XnuPrelink-kb-fixtures" {print $1 "-" substr($3,1,12)}' scripts/setup/get-references.sh | paste -sd- -)
-          # Exclude only the independently built Android app and docs. Any change to guest tools,
-          # source, pins, patches, scripts or workflow must miss. Never reuse for releases or PRs.
+          # Never reuse signed guest files for releases or PRs.
           if [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ] && [ "$release" = false ] && [ "$runtime" = true ]; then
-            guest_inputs=$(git ls-files --stage -z -- . ':(top,exclude)docs/**' ':(top,exclude)app' | sha256sum | cut -d' ' -f1)
-            echo "guest_cache_key=ci-verified-guest-xcode27-v1-$guest_inputs" >> "$GITHUB_OUTPUT"
+            guest_key=$(bash .github/scripts/reims-guest-cache.sh key)
+            guest_toolchain=$(bash .github/scripts/reims-guest-cache.sh expected)
+            printf 'guest_cache_key=%s\nguest_toolchain=%s\n' "$guest_key" "$guest_toolchain" >> "$GITHUB_OUTPUT"
           fi
           echo "release=$release publish=$publish version=$version runtime=$runtime apk=$apk refs_key=$refs_key"
           {
@@ -651,8 +652,11 @@ jobs:
           set -euo pipefail
           sha256sum --strict -c guest.sha256
           (cd System/Library/Extensions && sha256sum --strict -c reims.sha256)
+      - name: Explain guest cache seeding after a toolchain change
+        if: needs.plan.outputs.guest_cache_key != '' && needs.reims.result == 'success' && needs.reims.outputs.guest_toolchain != needs.plan.outputs.guest_toolchain
+        run: echo "::notice::Guest files verified; not cached because the producer toolchain differs from the cache pin."
       - name: Save only verified guest files from a fresh main build
-        if: needs.plan.outputs.guest_cache_key != '' && needs.reims.result == 'success'
+        if: needs.plan.outputs.guest_cache_key != '' && needs.reims.result == 'success' && needs.reims.outputs.guest_toolchain == needs.plan.outputs.guest_toolchain
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
