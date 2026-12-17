@@ -273,8 +273,7 @@ struct PenBridgeInner {
     time_ns: u64,
     out: Vec<u8>,
     saw_touch: bool,
-    button_down: bool,
-    button_up: bool,
+    button_events: Vec<PenButtonEvent>,
 }
 
 impl PenBridgeSink {
@@ -291,8 +290,7 @@ impl PenBridgeSink {
                 time_ns: 0,
                 out: Vec::new(),
                 saw_touch: false,
-                button_down: false,
-                button_up: false,
+                button_events: Vec::new(),
             }),
         }
     }
@@ -301,20 +299,18 @@ impl PenBridgeSink {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).time_ns = ns;
     }
 
-    pub fn drain(&self) -> (Vec<u8>, bool, bool, bool) {
+    fn drain(&self) -> (Vec<u8>, bool, Vec<PenButtonEvent>) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let bytes = std::mem::take(&mut st.out);
         let saw_touch = std::mem::replace(&mut st.saw_touch, false);
-        let button_down = std::mem::replace(&mut st.button_down, false);
-        let button_up = std::mem::replace(&mut st.button_up, false);
-        (bytes, saw_touch, button_down, button_up)
+        let button_events = std::mem::take(&mut st.button_events);
+        (bytes, saw_touch, button_events)
     }
 
     /// Produces a clean `Cancel` (in `TouchCompat`) or out-of-range `IDPN` (in `StylusWire`) if the pen was active.
     pub fn release_on_stop(&self, now_ns: u64) -> Vec<u8> {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.button_down = false;
-        st.button_up = false;
+        st.button_events.clear();
         let mut bytes = Vec::new();
         match st.mode {
             PenMode::TouchCompat => {
@@ -351,11 +347,8 @@ impl EventSink for PenBridgeSink {
             (EV_KEY, BTN_STYLUS) => {
                 let down = value != 0;
                 if down != st.cur.barrel {
-                    if down {
-                        st.button_down = true;
-                    } else {
-                        st.button_up = true;
-                    }
+                    // A single read can contain several reports. Do not combine or reorder their edges.
+                    st.button_events.push(if down { PenButtonEvent::Down } else { PenButtonEvent::Up });
                 }
                 st.cur.barrel = down;
             }
@@ -632,18 +625,15 @@ fn read_main(
         }
         source.tick(now as i64);
 
-        let (bytes, saw_touch, button_down, button_up) = sink.drain();
+        let (bytes, saw_touch, button_events) = sink.drain();
         if !bytes.is_empty() {
             panel.send(&bytes);
             if saw_touch {
                 on_touch();
             }
         }
-        if button_down {
-            let _ = button_tx.send(PenButtonEvent::Down);
-        }
-        if button_up {
-            let _ = button_tx.send(PenButtonEvent::Up);
+        for event in button_events {
+            let _ = button_tx.send(event);
         }
     }
 
@@ -786,7 +776,7 @@ mod tests {
             ],
             1_000,
         );
-        let (bytes, saw, _, _) = sink.drain();
+        let (bytes, saw, _) = sink.drain();
         assert!(bytes.is_empty() && !saw, "hover must not emit fake finger down");
 
         // 2. Tip touches down -> IDTM + IDTC(slot 4, Down).
@@ -799,7 +789,7 @@ mod tests {
             ],
             2_000,
         );
-        let (bytes, saw, _, _) = sink.drain();
+        let (bytes, saw, _) = sink.drain();
         assert!(saw);
         let msgs = decode_client_msgs(&bytes);
         assert_eq!(msgs.len(), 2);
@@ -816,7 +806,7 @@ mod tests {
         // 3. Move while touching -> IDTC(slot 4, Move).
         sink.set_time_ns(3_000);
         src.feed(&[Event::new(3_000, EV_ABS, ABS_X, 7229), Event::new(3_000, EV_SYN, SYN_REPORT, 0)], 3_000);
-        let (bytes, saw, _, _) = sink.drain();
+        let (bytes, saw, _) = sink.drain();
         assert!(saw);
         let msgs = decode_client_msgs(&bytes);
         assert!(matches!(
@@ -835,7 +825,7 @@ mod tests {
             ],
             4_000,
         );
-        let (bytes, saw, _, _) = sink.drain();
+        let (bytes, saw, _) = sink.drain();
         assert!(!saw);
         let msgs = decode_client_msgs(&bytes);
         assert!(matches!(
@@ -846,7 +836,7 @@ mod tests {
         // 5. Leave range -> no duplicate Up.
         sink.set_time_ns(5_000);
         src.feed(&[Event::new(5_000, EV_KEY, BTN_TOOL_PEN, 0), Event::new(5_000, EV_SYN, SYN_REPORT, 0)], 5_000);
-        let (bytes, _, _, _) = sink.drain();
+        let (bytes, _, _) = sink.drain();
         assert!(bytes.is_empty());
 
         // 6. Tip down followed by stop -> release_on_stop emits Cancel.
@@ -890,7 +880,7 @@ mod tests {
             ],
             10_000,
         );
-        let (bytes, saw, _, _) = sink.drain();
+        let (bytes, saw, _) = sink.drain();
         assert!(saw);
         assert_eq!(bytes.len(), 20 + 40);
         assert_eq!(wire::ClientMsg::decode(&bytes[..20]), Ok(Some((wire::ClientMsg::Time(10_000), 20))));
@@ -911,7 +901,7 @@ mod tests {
             ],
             20_000,
         );
-        let (bytes, saw, _, _) = sink.drain();
+        let (bytes, saw, _) = sink.drain();
         assert!(saw);
         let rec = PenWireRecord::decode(bytes[20..60].try_into().unwrap()).unwrap();
         assert_eq!(rec.flags, PEN_FLAG_IN_RANGE | PEN_FLAG_TOUCH | PEN_FLAG_BARREL);
@@ -935,27 +925,54 @@ mod tests {
             ],
             1_000,
         );
-        let (_, _, down, up) = sink.drain();
-        assert!(!down && !up);
+        assert!(sink.drain().2.is_empty());
 
         sink.set_time_ns(2_000);
         src.feed(&[Event::new(2_000, EV_KEY, BTN_STYLUS, 1), Event::new(2_000, EV_SYN, SYN_REPORT, 0)], 2_000);
-        let (_, _, down, up) = sink.drain();
-        assert!(down && !up, "BTN_STYLUS down must trigger the side-button action");
+        assert_eq!(sink.drain().2, [PenButtonEvent::Down], "BTN_STYLUS down must trigger the side-button action");
 
         sink.set_time_ns(3_000);
         src.feed(&[Event::new(3_000, EV_ABS, ABS_X, 200), Event::new(3_000, EV_SYN, SYN_REPORT, 0)], 3_000);
-        let (_, _, down, up) = sink.drain();
-        assert!(!down && !up, "holding the side button must not repeat the action");
+        assert!(sink.drain().2.is_empty(), "holding the side button must not repeat the action");
 
         sink.set_time_ns(4_000);
         src.feed(&[Event::new(4_000, EV_KEY, BTN_STYLUS, 0), Event::new(4_000, EV_SYN, SYN_REPORT, 0)], 4_000);
-        let (_, _, down, up) = sink.drain();
-        assert!(!down && up, "BTN_STYLUS up must report the release");
-        sink.set_time_ns(5_000);
-        src.feed(&[Event::new(5_000, EV_KEY, BTN_STYLUS, 1), Event::new(5_000, EV_SYN, SYN_REPORT, 0)], 5_000);
-        let (_, _, down, up) = sink.drain();
-        assert!(down && !up, "a second press triggers again");
+        assert_eq!(sink.drain().2, [PenButtonEvent::Up], "BTN_STYLUS up must report the release");
+    }
+
+    #[test]
+    fn batched_side_button_edges_keep_order_and_count() {
+        use PenButtonEvent::{Down, Up};
+
+        let sink = Arc::new(PenBridgeSink::new(PenMode::StylusWire));
+        let mut src = Source::new(sink.clone(), s24u_pen_device(), 0, false);
+        src.feed(
+            &[
+                Event::new(1_000, EV_KEY, BTN_TOOL_PEN, 1),
+                Event::new(1_000, EV_KEY, BTN_STYLUS, 1),
+                Event::new(1_000, EV_SYN, SYN_REPORT, 0),
+            ],
+            1_000,
+        );
+        assert_eq!(sink.drain().2, [Down]);
+
+        // The reader drains once per poll, not once per SYN_REPORT. Several consecutive reports
+        // can arrive together while a hold is already active.
+        src.feed(
+            &[
+                Event::new(2_000, EV_KEY, BTN_STYLUS, 0),
+                Event::new(2_000, EV_SYN, SYN_REPORT, 0),
+                Event::new(3_000, EV_KEY, BTN_STYLUS, 1),
+                Event::new(3_000, EV_SYN, SYN_REPORT, 0),
+                Event::new(4_000, EV_KEY, BTN_STYLUS, 0),
+                Event::new(4_000, EV_SYN, SYN_REPORT, 0),
+                Event::new(5_000, EV_KEY, BTN_STYLUS, 1),
+                Event::new(5_000, EV_SYN, SYN_REPORT, 0),
+            ],
+            5_000,
+        );
+        assert_eq!(sink.drain().2, [Up, Down, Up, Down]);
+        assert!(sink.drain().2.is_empty());
     }
 
     #[test]
