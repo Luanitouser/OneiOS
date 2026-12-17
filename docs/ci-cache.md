@@ -47,3 +47,13 @@ When comparing warm performance, check both the restored key and the host
 oneios-tool and Android package build durations. A restore alone does not prove
 that Cargo reused every crate; link steps and changed version inputs can still
 require work.
+
+## macOS Reims host compiler
+
+The Reims workflow uses an optimized macOS-only `oneios-tool` to orchestrate
+the iPhoneOS build. It disables link-time optimization and debug line tables
+for that host command only and caches it in a separate namespace. The host
+executable is not distributed. The separate guest build, signing,
+architecture checks and artifact hashes are unchanged. Compare the timed
+host build and the complete Reims job on GitHub; a cache hit is not a
+substitute for either measurement.
