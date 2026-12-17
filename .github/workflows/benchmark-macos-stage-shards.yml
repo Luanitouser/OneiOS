@@ -43,7 +43,7 @@ jobs:
 
   macos-stage:
     needs: plan
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 20
     strategy:
       fail-fast: false
