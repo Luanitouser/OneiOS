@@ -213,15 +213,6 @@ jobs:
         with:
           path: ~/.rustup
           key: ci-rustup-${{ runner.os }}-stable-v1
-      - name: Cache Cargo dependencies and artifacts
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: |
-            tools/oneios-tool
-            runtime
-            runtime/ikernel
-            runtime/ikernel-gpuhost
-          shared-key: host-tests
       - name: Cache pinned references (virglrenderer, XnuPrelink)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (Node 24)
         with:
@@ -230,8 +221,27 @@ jobs:
             external/XnuPrelink
             external/XnuPrelink-kb-fixtures
           key: ci-refs-${{ needs.plan.outputs.refs_key }}
-      - name: NDK 28.2.13676358, Rust targets, qemu-user and oneios-tool
+      - name: Set up NDK 28.2.13676358 and Rust targets with qemu-user
+        env:
+          SKIP_TOOL_BUILD: '1'
         run: .github/scripts/setup-build.sh
+      - name: Cache Cargo dependencies and artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            tools/oneios-tool
+            runtime
+            runtime -> target/machine
+            runtime -> target/machine-static
+            runtime/ikernel
+            runtime/ikernel-gpuhost
+          shared-key: host-tests-workspace-v1
+          cache-workspace-crates: true
+          cache-bin: false
+          env-vars: ANDROID_NDK_ROOT ImageOS
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - name: Build the host oneios-tool
+        run: cargo build --release --locked --manifest-path tools/oneios-tool/Cargo.toml -p oneios-tool
       - name: Pinned references (virglrenderer for drm2kgsl, XnuPrelink for prelink kb)
         run: |
           set -euo pipefail
@@ -287,15 +297,6 @@ jobs:
         with:
           path: ~/.rustup
           key: ci-rustup-${{ runner.os }}-stable-v1
-      - name: Cache Cargo dependencies and artifacts
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: |
-            tools/oneios-tool
-            runtime
-            runtime/ikernel
-            runtime/ikernel-gpuhost
-          shared-key: runtime-pkg
       - name: Cache pinned references (virglrenderer, XnuPrelink)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (Node 24)
         with:
@@ -304,8 +305,27 @@ jobs:
             external/XnuPrelink
             external/XnuPrelink-kb-fixtures
           key: ci-refs-${{ needs.plan.outputs.refs_key }}
-      - name: NDK 28.2.13676358, Rust targets and oneios-tool
+      - name: Set up NDK 28.2.13676358 and Rust targets
+        env:
+          SKIP_TOOL_BUILD: '1'
         run: .github/scripts/setup-build.sh
+      - name: Cache Cargo dependencies and artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            tools/oneios-tool
+            runtime
+            runtime/ikernel
+            runtime/ikernel-gpuhost
+            runtime/ikernel -> ../../out/ikernel-cache/cargo/ikernel
+            runtime/ikernel-gpuhost -> ../../out/ikernel-cache/cargo/ikernel-gpuhost
+          shared-key: runtime-pkg-workspace-v1
+          cache-workspace-crates: true
+          cache-bin: false
+          env-vars: ANDROID_NDK_ROOT ImageOS
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - name: Build the host oneios-tool
+        run: cargo build --release --locked --manifest-path tools/oneios-tool/Cargo.toml -p oneios-tool
       - name: Pinned references (virglrenderer for drm2kgsl, XnuPrelink for prelink kb)
         # Without virglrenderer xnuhost and gpuctl build 2D-only; without XnuPrelink `build package` cannot stage lib/kb/.
         run: |
