@@ -19,3 +19,12 @@ Cargo and Meson/Ninja, stages outputs and verifies the finished package.
 
 Neither cache stores the packaged runtime or the signed iOS guest. A cache
 miss is a normal source build, not a reason to skip a check.
+
+## Parallel package tests
+
+The existing package suite starts as soon as the workflow plan succeeds,
+alongside macOS Reims. It never reads the Mac build artifacts. Its cache is
+separate from production packaging because the test suite builds a synthetic
+version. The existing `runtime` check passes only if both the package suite
+and the verified runtime package job pass. The release still requires that
+same check.
