@@ -365,7 +365,7 @@ pub fn audio_main(
     let mut queued_frames = 0u64;
     let handoff = passthrough
         && std::env::var("ONEIOS_AUDIO_HOST_VOLUME").as_deref() == Ok("ios")
-        && std::env::var_os("ONEIOS_S24_SPEAKER").is_some();
+        && std::env::var_os("ONEIOS_IKERNEL_SPEAKER").is_some();
     pump_pcm(s, f, playable, &volume, handoff, |out, gain| {
         let hp = helper.lock().unwrap_or_else(|e| e.into_inner());
         let Some(a) = hp.as_ref() else { return };
@@ -548,6 +548,15 @@ mod tests {
             assert_eq!(o, [100, -200, 300, -400]);
             assert_eq!(level, Some(0.5));
         });
+        // Pen mute silences the stream; it must not ask Android to change its index.
+        assert!(v.toggle_muted());
+        v.set(1.0);
+        pump_pcm(raw.as_slice(), AudioFormat { rate: 48000, channels: 2, bits: 16 }, true, &v, true, |o, level| {
+            assert_eq!(o, [0; 4]);
+            assert_eq!(level, None);
+        });
+        assert!(!v.toggle_muted());
+        v.set(0.5);
 
         // Mono input doubled to stereo across odd splits.
         let mono_raw: Vec<u8> = [400i16, -600].iter().flat_map(|s| s.to_le_bytes()).collect();

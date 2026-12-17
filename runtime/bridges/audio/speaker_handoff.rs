@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! An opt-in lease of the live MEDIA speaker index. All mutations are serialized by
+//! A temporary lease of the live MEDIA speaker index. All mutations are serialized by
 //! the helper receive loop, never by a detached Binder worker or a writer thread.
 use super::{system_server_up, terminated, AAudio};
 
@@ -21,7 +21,7 @@ impl Speaker {
         {
             return None;
         }
-        Self::parse(&std::env::var("ONEIOS_S24_SPEAKER").ok()?)
+        Self::parse(&std::env::var("ONEIOS_IKERNEL_SPEAKER").ok()?)
     }
 
     fn parse(s: &str) -> Option<Self> {
@@ -242,29 +242,36 @@ mod tests {
         // Run the real decision block against fake Android commands. A stale snapshot is
         // never a grant. The process cannot call the real display helper or a service.
         let switch = include_str!("../../scripts/oneios_switch.sh");
-        let start = switch.find("unset ONEIOS_S24_SPEAKER").unwrap();
+        let start = switch.find("unset ONEIOS_IKERNEL_SPEAKER").unwrap();
         let block = switch[start..].split("# The stop lock (above)").next().unwrap();
         let sim = format!(
             r#"
             pidof() {{ echo 42; }}
-            timeout() {{ echo speaker:unmuted:9:7:15; }}
-            SMODE=takeover S24U=0 STAGE=/NONEXISTENT ONEIOS_S24_SPEAKER=stale
+            timeout() {{
+                [ "$SNAPSHOT" = verified ] || return 1
+                echo speaker:unmuted:9:7:15
+            }}
+            STAGE=/NONEXISTENT ONEIOS_IKERNEL_SPEAKER=stale
             {block}
-            printf 'result:%s' "${{ONEIOS_S24_SPEAKER:-}}"
+            printf 'result:%s:%s' "${{ONEIOS_AUDIO_HOST_VOLUME:-}}" "${{ONEIOS_IKERNEL_SPEAKER:-}}"
         "#
         );
-        for (mode, model, engine, expected) in [
-            ("ios", "SM-S928B", "ikernel", "42:speaker:unmuted:9:7:15"),
-            ("keep", "SM-S928B", "ikernel", ""),
-            ("", "SM-S928B", "ikernel", ""),
-            ("ios", "SM-S928B", "xnu", ""),
-            ("ios", "SM-S938B", "ikernel", ""),
+        for (mode, model, engine, session, snapshot, expected) in [
+            ("", "SM-S928B", "ikernel", "takeover", "verified", "ios:42:speaker:unmuted:9:7:15"),
+            ("", "CPH2745", "ikernel", "takeover", "verified", "ios:42:speaker:unmuted:9:7:15"),
+            ("keep", "CPH2745", "ikernel", "takeover", "verified", "keep:"),
+            ("", "SM-S928B", "ikernel", "takeover", "unsupported", "ios:"),
+            ("", "SM-S928B", "xnu", "takeover", "verified", ":"),
+            ("", "SM-S928B", "xnu", "hosted", "verified", ":"),
+            ("ios", "SM-S928B", "ikernel", "hosted", "verified", "ios:"),
         ] {
             let result = std::process::Command::new("sh")
                 .args(["-c", &sim])
                 .env_clear()
                 .env("ENGINE", engine)
                 .env("P_MODEL", model)
+                .env("SMODE", session)
+                .env("SNAPSHOT", snapshot)
                 .env("ONEIOS_AUDIO_HOST_VOLUME", mode)
                 .output()
                 .unwrap();

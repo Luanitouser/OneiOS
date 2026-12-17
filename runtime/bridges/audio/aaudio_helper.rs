@@ -42,7 +42,8 @@
 //! fix-mic-open-thread), then reads it in periods of 240 frames (blocking AAudioStream_read) and sends each one to
 //! xnuhost. A STOP during the open closes the stream when the open returns.
 //!
-//! Native stereo keeps One UI's media volume by default (see speaker_handoff for the S24 Ultra opt-in). xnuhost already applies IDVL before passthrough.
+//! Native stereo keeps One UI's media volume unless the iKernel takeover speaker handoff verifies a live policy step.
+//! See speaker_handoff. On the fallback path xnuhost or the helper applies the iOS volume to PCM.
 //! Hosted virtio-snd: iOS's volume is applied in the guest (the Speaker's hardware volume control); the helper sets
 //! One UI's media index on the speaker to its maximum for its run and back at its end (host_volume_full below).
 //! The way back (fix-audio-volume-restore, 2026-12-12): the index is put back on normal and handled-signal exits (the

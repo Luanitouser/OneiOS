@@ -1673,12 +1673,13 @@ with `oneios-tool phone conf set KEY=VALUE` / `phone conf push FILE` (outside `i
 `phone manifest --stage` and never invalidates the image set). Legacy `image/overlay/userland/xnuhost.conf` is still read
 as a lower-precedence fallback and ignored by manifest verification.
 
-**S24 Ultra iKernel speaker (experimental).** With One UI running and the updated runtime and session
-scripts staged, opt in for the next switch by creating the empty root-owned file
-`/data/local/tmp/oneios/ikernel-speaker.ios` (root shell: `touch /data/local/tmp/oneios/ikernel-speaker.ios`).
-Remove that file to roll back. For a single direct switch, pass `ONEIOS_AUDIO_HOST_VOLUME=ios` to
-`oneios_switch.sh`; `ONEIOS_AUDIO_HOST_VOLUME=keep` overrides the file. Not an xnuhost.conf key.
-See [speaker handoff](hardware.md#s24-ultra-ikernel-speaker-handoff) before testing full volume.
+**iKernel takeover speaker volume.** The handoff is tried by default and keeps software volume
+when the device's Android audio policy cannot safely hand over the built-in speaker.
+To keep Android's speaker level for a direct switch, pass `ONEIOS_AUDIO_HOST_VOLUME=keep` to
+`oneios_switch.sh`. For switches from OneOS, create the empty, root-owned
+`/data/local/tmp/oneios/ikernel-speaker.keep` file from a root shell. Delete it to go back to the default.
+The old `ikernel-speaker.ios` draft opt-in file has no effect. This is not an xnuhost.conf key.
+See [speaker handoff](hardware.md#ikernel-takeover-speaker-handoff) before testing full volume.
 
 With One UI running, `oneios-tool phone pull-kernel NEW_DIR` saves the current `kernel.kc` and
 `kernel.kc.hashes` before a test boot. It verifies the bytes against the phone's image manifest.
