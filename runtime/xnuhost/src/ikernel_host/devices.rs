@@ -180,13 +180,17 @@ pub struct Volume(AtomicU32);
 
 impl Default for Volume {
     fn default() -> Self {
-        Volume(AtomicU32::new(1.0f32.to_bits()))
+        Volume(AtomicU32::new(f32::NAN.to_bits()))
     }
 }
 
 impl Volume {
-    pub fn get(&self) -> f32 {
+    fn raw(&self) -> f32 {
         f32::from_bits(self.0.load(Ordering::Relaxed))
+    }
+    #[cfg(test)]
+    pub fn get(&self) -> f32 {
+        self.raw().min(1.0)
     }
     pub fn set(&self, v: f32) {
         self.0.store(v.to_bits(), Ordering::Relaxed);
@@ -207,7 +211,13 @@ pub fn volume_main(path: String, volume: Arc<Volume>) {
     while s.read_exact(&mut b).is_ok() {
         match wire::decode_volume(&b) {
             Ok(v) => {
-                volume.set(v);
+                // decode_volume clamps invalid values. Do not treat clipped or NaN input as a full-scale request.
+                let raw = f32::from_le_bytes(b[4..].try_into().unwrap());
+                if (0.0..=1.0).contains(&raw) {
+                    volume.set(v);
+                } else {
+                    continue;
+                }
                 logi!("ikernel: volume {:.2}", v);
             }
             Err(e) => {
@@ -234,7 +244,14 @@ pub fn scale_pcm(bytes: &[u8], gain: f32, out: &mut Vec<i16>) {
 
 /// Streams 16-bit PCM from `reader` (keeping incomplete frame bytes across reads so TCP splits never misalign samples
 /// or swap stereo channels), scales by `volume`, doubles mono to stereo, and calls `sink` with interleaved stereo i16.
-fn pump_pcm(mut reader: impl Read, f: AudioFormat, playable: bool, volume: &Volume, mut sink: impl FnMut(&[i16])) {
+fn pump_pcm(
+    mut reader: impl Read,
+    f: AudioFormat,
+    playable: bool,
+    volume: &Volume,
+    handoff: bool,
+    mut sink: impl FnMut(&[i16], Option<f32>),
+) {
     let frame_bytes = f.frame_bytes().max(1);
     // A normal CoreAudio write is 512 frames. A 10 ms read split each one into 480 + 32,
     // doubling packet traffic and presenting tiny "periods" to the audio clock. This is a
@@ -256,7 +273,9 @@ fn pump_pcm(mut reader: impl Read, f: AudioFormat, playable: bool, volume: &Volu
         let total = carry + n;
         let usable = total - (total % frame_bytes);
         if usable > 0 {
-            scale_pcm(&buf[..usable], volume.get(), &mut pcm);
+            let gain = volume.raw();
+            let request = (handoff && gain.is_finite()).then_some(gain);
+            scale_pcm(&buf[..usable], if request.is_some() { 1.0 } else { gain.min(1.0) }, &mut pcm);
             let out: &[i16] = if f.channels == 1 {
                 stereo.clear();
                 stereo.extend(pcm.iter().flat_map(|&v| [v, v]));
@@ -264,7 +283,7 @@ fn pump_pcm(mut reader: impl Read, f: AudioFormat, playable: bool, volume: &Volu
             } else {
                 &pcm
             };
-            sink(out);
+            sink(out, request);
         }
         let rem = total - usable;
         if rem > 0 {
@@ -320,7 +339,10 @@ pub fn audio_main(
     let mut started = false;
     let mut failed_frames = 0u64;
     let mut queued_frames = 0u64;
-    pump_pcm(s, f, playable, &volume, |out| {
+    let handoff = passthrough
+        && std::env::var("ONEIOS_AUDIO_HOST_VOLUME").as_deref() == Ok("ios")
+        && std::env::var_os("ONEIOS_S24_SPEAKER").is_some();
+    pump_pcm(s, f, playable, &volume, handoff, |out, gain| {
         let hp = helper.lock().unwrap_or_else(|e| e.into_inner());
         let Some(a) = hp.as_ref() else { return };
         let result = if started {
@@ -332,7 +354,7 @@ pub fn audio_main(
         };
         let result = result.and_then(|()| {
             started = true;
-            a.write_native_packet(out)
+            a.write_native_with_gain(out, gain)
         });
         drop(hp);
         let frames = (out.len() / 2) as u64;
@@ -443,12 +465,15 @@ mod tests {
         let format = AudioFormat { rate: 48_000, channels: 2, bits: 16 };
         let raw: Vec<u8> = (i16::MIN..=i16::MAX).flat_map(i16::to_le_bytes).collect();
         let mut emitted = Vec::new();
-        pump_pcm(InterruptedPeriod(&raw, false), format, true, &Volume::default(), |out| {
+        pump_pcm(InterruptedPeriod(&raw, false), format, true, &Volume::default(), false, |out, gain| {
+            assert!(gain.is_none());
             assert_eq!(out.len(), 512 * 2);
             emitted.extend(out.iter().flat_map(|sample| sample.to_le_bytes()));
         });
         assert_eq!(emitted, raw);
-        pump_pcm(&raw[..3], format, true, &Volume::default(), |_| panic!("incomplete frame must not start AAudio"));
+        pump_pcm(&raw[..3], format, true, &Volume::default(), false, |_, _| {
+            panic!("incomplete frame must not start AAudio")
+        });
     }
 
     #[test]
@@ -478,12 +503,19 @@ mod tests {
             AudioFormat { rate: 48_000, channels: 2, bits: 16 },
             true,
             &v,
-            |o| {
+            false,
+            |o, gain| {
+                assert!(gain.is_none());
                 assert_eq!(o.len() % 2, 0, "whole stereo frames only");
                 got.extend_from_slice(o);
             },
         );
         assert_eq!(got, [50, -100, 150, -200]);
+        let raw: Vec<_> = [100i16, -200, 300, -400].into_iter().flat_map(i16::to_le_bytes).collect();
+        pump_pcm(raw.as_slice(), AudioFormat { rate: 48000, channels: 2, bits: 16 }, true, &v, true, |o, level| {
+            assert_eq!(o, [100, -200, 300, -400]);
+            assert_eq!(level, Some(0.5));
+        });
 
         // Mono input doubled to stereo across odd splits.
         let mono_raw: Vec<u8> = [400i16, -600].iter().flat_map(|s| s.to_le_bytes()).collect();
@@ -494,7 +526,8 @@ mod tests {
             AudioFormat { rate: 48_000, channels: 1, bits: 16 },
             true,
             &v,
-            |o| mono_got.extend_from_slice(o),
+            false,
+            |o, _| mono_got.extend_from_slice(o),
         );
         assert_eq!(mono_got, [200, 200, -300, -300]);
     }

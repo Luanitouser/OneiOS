@@ -1,4 +1,5 @@
 #!/system/bin/sh
+# ONEIOS_AUDIO_HOST_VOLUME=ios: opt in to a temporary SM-S928B iKernel speaker handoff. keep: never change it.
 # The OneiOS session: One UI's framework stops and xnuhost (XNU as a process,
 # from the OneiOS runtime package) starts with the staged iOS image set.
 # docs/oneios.md; the contract with xnuhost is OneiOS's oneos/interface.md
@@ -2590,6 +2591,28 @@ bootui_begin
 for p in $(pidof system_server); do
     ls -l "/proc/$p/fd/"
 done 2>/dev/null | grep -oE '/dev/(watchdog|softdog)[^ ]*' | sort -u > "$CTL/softdog_nodes"
+# Only on an explicit SM-S928B native takeover. Export no capability from a prior session.
+# The display dex is already staged and verified. Read only, bounded, before stopping One UI.
+unset ONEIOS_S24_SPEAKER
+# A root-owned opt-in for a launch from the OneOS app. The environment (including keep) wins.
+if [ -z "${ONEIOS_AUDIO_HOST_VOLUME:-}" ] && [ -f "$STAGE/ikernel-speaker.ios" ] &&
+    root_only "$STAGE/ikernel-speaker.ios"; then
+    export ONEIOS_AUDIO_HOST_VOLUME=ios
+fi
+if [ "${ONEIOS_AUDIO_HOST_VOLUME:-}" = ios ]; then
+    if [ "$ENGINE:$SMODE:$S24U:$P_MODEL" = ikernel:takeover:0:SM-S928B ]; then
+        aud_pid=$(pidof audioserver 2>/dev/null)
+        if [ -n "$aud_pid" ] && snap=$(timeout 2 "$STAGE/runtime/bin/oneios-display" --speaker-snapshot 2>/dev/null) &&
+            [ "$aud_pid" = "$(pidof audioserver 2>/dev/null)" ]; then
+            export ONEIOS_S24_SPEAKER="$aud_pid:$snap"
+            echo "native speaker: Media snapshot available (unmuted speaker only)"
+        else
+            echo "native speaker: no eligible unmuted speaker or framework unavailable; keeping One UI level"
+        fi
+    else
+        unset ONEIOS_AUDIO_HOST_VOLUME
+    fi
+fi
 # The stop lock (above): 15 s at most; a return holds it for good.
 n=0
 until mkdir "$CTL/stop.lock" 2>/dev/null; do
