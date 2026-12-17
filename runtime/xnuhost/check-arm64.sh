@@ -39,16 +39,14 @@ for what in "$@"; do
     *) echo "usage: check-arm64.sh [smoke|check|bench|parallel|rpc|ab|all]..." >&2; exit 2 ;; esac
 done
 
+qemu_smoke=0
 case "$(uname -s)/$(uname -m)" in
   Linux/aarch64|Linux/arm64) run= ;;
   # QEMU is a path here; a caller that only means "run the boot part" sets QEMU=1, which is not a binary:
   # fall back to the one on PATH (NoNameBuilder/OneiOS f7867136).
   *) if [ -n "${QEMU:-}" ] && [ -x "${QEMU}" ]; then run=$QEMU; else run=$(command -v qemu-aarch64 || true); fi
      [ -n "$run" ] || { echo "check-arm64: qemu-aarch64 not installed: skipped"; exit 0; }
-     # The forked task stub unmaps the inherited address space. Reserve a guest-only VA arena so QEMU
-     # replaces those ranges inside the arena instead of forwarding broad unmaps into its own address space.
-     # 1 TiB includes the task stub at 0x7e00000000 and the lower kernel/RAM windows; it allocates no RAM.
-     export QEMU_RESERVED_VA=${QEMU_RESERVED_VA:-0x10000000000} ;;
+     qemu_smoke=1 ;;
 esac
 # One thread of each of the fastest cores: cpuinfo_max_freq within 10% of the top, the first CPU of its siblings.
 fast_cpus() {
@@ -82,8 +80,15 @@ static_build() {
 for what in "$@"; do
   [ "$what" = smoke ] || continue
   static_build --example machine-smoke
-  # shellcheck disable=SC2086 # $run is a word list
-  timeout 60 $run "$runtime/target/machine-static/aarch64-linux-android/release/examples/machine-smoke"
+  (
+    # Isolate inherited-address cleanup only for the standalone smoke. The test kernel's trim
+    # check uses the original mmap behavior; don't export a new default to any later phase.
+    if [ "$qemu_smoke" = 1 ]; then
+      export QEMU_RESERVED_VA=${QEMU_RESERVED_VA-0x10000000000}
+    fi
+    # shellcheck disable=SC2086 # $run is a word list
+    timeout 60 $run "$runtime/target/machine-static/aarch64-linux-android/release/examples/machine-smoke"
+  )
 done
 for what in "$@"; do [ "$what" = smoke ] || need=1; done
 [ -n "${need:-}" ] || exit 0
