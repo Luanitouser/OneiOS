@@ -23,6 +23,14 @@ same run, verifies the checkout and SHA-256 manifest, and stages them using
 finished package still runs its full content, Android ELF and checksum checks.
 Compare plan-to-runtime elapsed time, including artifact transfers and queue.
 
+Before restoring these build outputs, the runner keeps its installed CMake,
+Ninja and other system tools when they meet the minimum versions. Only missing
+tools are downloaded from Ubuntu. An exact cache keyed by runner image, Ubuntu
+source configuration, installer revision and UTC week stores the authenticated
+package downloads; only pushes to main write it. A missing or unusable cache
+falls back to the signed Ubuntu sources. The build cache still fingerprints
+the effective build tools after setup.
+
 Neither cache stores the packaged runtime or the signed iOS guest. A cache
 miss is a normal source build, not a reason to skip a check.
 

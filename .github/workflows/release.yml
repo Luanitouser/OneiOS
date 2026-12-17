@@ -667,15 +667,48 @@ jobs:
           test "$(cat oneios-tool.sha256)" = "$(sha256sum oneios-tool)"
           chmod 0755 oneios-tool
           echo "ONEIOS_TOOL=$PWD/oneios-tool" >> "$GITHUB_ENV"
-      - name: Install Turnip build tools and Mesa generator dependencies
+      - name: Fingerprint Ubuntu native build tool downloads
+        id: native-apt-key
+        run: |
+          set -euo pipefail
+          if [[ -z ${ImageOS:-} || -z ${ImageVersion:-} ]]; then
+            echo 'No runner image identity; do not reuse apt downloads.'
+            exit 0
+          fi
+          key=$(
+            {
+              printf '%s\n' "${ImageOS:?}" "${ImageVersion:?}" "$(date -u +%G-%V)"
+              sha256sum /etc/apt/sources.list.d/ubuntu.sources .github/scripts/native-gpu-apt.sh
+            } | sha256sum | cut -d' ' -f1
+          )
+          printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
+      - name: Restore native build tool packages
+        id: native-apt-cache
+        if: steps.native-apt-key.outputs.key != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (Node 24)
+        with:
+          path: ${{ runner.temp }}/native-gpu-apt-cache
+          key: ci-native-apt-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.native-apt-key.outputs.key }}
+      - name: Install only missing Turnip system build tools
+        id: native-apt-setup
+        run: |
+          cache="$RUNNER_TEMP/native-gpu-apt-cache"
+          bash .github/scripts/native-gpu-apt.sh "$cache"
+          if [[ -s "$cache/SHA256SUMS" ]]; then
+            echo "has-downloads=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save native build tool packages from trusted main
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.native-apt-key.outputs.key != '' && steps.native-apt-cache.outputs.cache-hit != 'true' && steps.native-apt-setup.outputs.has-downloads == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (Node 24)
+        with:
+          path: ${{ runner.temp }}/native-gpu-apt-cache
+          key: ${{ steps.native-apt-cache.outputs.cache-primary-key }}
+      - name: Set up Reims Rust and Mesa generator dependencies
         run: |
           set -euo pipefail
           # Reims selects this nightly in rust-toolchain.toml. Stable targets do not carry over.
           rustup toolchain install nightly-2026-11-03 --profile minimal --target aarch64-linux-android --no-self-update
-          ubuntu_apt=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
-          sudo apt-get "${ubuntu_apt[@]}" update -qq
-          sudo apt-get "${ubuntu_apt[@]}" install -y --no-install-recommends cmake ninja-build pkg-config bison flex glslang-tools
-          # The pinned Mesa requires Meson >= 1.7 and glslang >= 12.2.
+          # The pinned Mesa requires Meson >= 1.7.
           pip install --target "$RUNNER_TEMP/mesa-tools" meson==1.7.2 mako pyyaml packaging
           echo "$RUNNER_TEMP/mesa-tools/bin" >> "$GITHUB_PATH"
           echo "PYTHONPATH=$RUNNER_TEMP/mesa-tools" >> "$GITHUB_ENV"
