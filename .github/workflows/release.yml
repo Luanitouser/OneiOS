@@ -361,6 +361,9 @@ jobs:
           test -d external/XnuPrelink/fixtures || { echo "XnuPrelink checkout has no fixtures"; exit 1; }
       - name: Package tests (Apple-file refusals, reproducibility, manifest and kb staging)
         env:
+          # This job packages throwaway 0.0.0-test binaries only. The production
+          # runtime-package job still builds and checks its normal LTO artifacts.
+          CARGO_PROFILE_RELEASE_LTO: 'off'
           ONEIOS_TOOL: ${{ github.workspace }}/tools/oneios-tool/target/release/oneios-tool
         run: runtime/package/test.sh
       - name: Save package Cargo targets
