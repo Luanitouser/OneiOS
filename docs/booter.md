@@ -2752,7 +2752,8 @@ one of `none`, `action_button`, `media_play_pause`, `media_next`, `media_previou
 `telemetry.json` (`available`, `action`). The mapping is kept for the current session (starts at
 `none`) and is consumed by the native pen reader: side-button `BTN_STYLUS` edges trigger the selected
 media/volume key, the press-and-hold Action Button, or the host speaker Mute/Unmute toggle. Button edges
-are delivered in order, including when one device read returns several reports.
+are delivered in order, including when one device read returns several reports. Availability requires
+both the pen reader and the button worker; ending the session releases a held action.
 
 For native sessions xnuhost passes the configured `ram-session-reserve` in bytes as
 `ONEIOS_RETURN_RESERVE_BYTES` to iKernel. The guest's `TASK_VM_INFO` and

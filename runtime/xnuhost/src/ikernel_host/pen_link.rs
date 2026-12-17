@@ -141,6 +141,22 @@ impl PenButtonAction {
 
 static BUTTON_ACTION: AtomicU8 = AtomicU8::new(PenButtonAction::Off as u8);
 static BUTTON_READER_ACTIVE: AtomicBool = AtomicBool::new(false);
+static BUTTON_WORKER_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+struct WorkerReady<'a>(&'a AtomicBool);
+
+impl<'a> WorkerReady<'a> {
+    fn mark(flag: &'a AtomicBool) -> Self {
+        flag.store(true, Ordering::SeqCst);
+        Self(flag)
+    }
+}
+
+impl Drop for WorkerReady<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PenButtonEvent {
@@ -157,7 +173,7 @@ pub fn set_button_action(action: PenButtonAction) {
 }
 
 pub fn button_available() -> bool {
-    BUTTON_READER_ACTIVE.load(Ordering::SeqCst)
+    BUTTON_READER_ACTIVE.load(Ordering::SeqCst) && BUTTON_WORKER_ACTIVE.load(Ordering::SeqCst)
 }
 
 /// How pen frames are encoded onto `ikernel`'s panel link.
@@ -437,6 +453,7 @@ pub struct PenReader {
     mode: PenMode,
     stop: OwnedFd,
     thread: Option<JoinHandle<()>>,
+    button_thread: Option<JoinHandle<()>>,
 }
 
 impl PenReader {
@@ -507,20 +524,29 @@ impl PenReader {
 
         let (button_tx, button_rx) = mpsc::channel::<PenButtonEvent>();
         let button_panel = panel.clone();
-        if let Err(err) = std::thread::Builder::new()
+        let button_thread = std::thread::Builder::new()
             .name("xh-ik-pen-btn".into())
-            .spawn(move || button_main(button_rx, button_panel, on_mute))
-        {
-            loge!("ikernel: pen: side button thread: {}", err);
-        }
-        let thread = std::thread::Builder::new()
-            .name("xh-ik-pen".into())
-            .spawn(move || read_main(device, rot, cfg, stop_rx, panel, on_touch, button_tx))
-            .map_err(|e| loge!("ikernel: pen thread: {}", e))
-            .ok()?;
-        BUTTON_READER_ACTIVE.store(true, Ordering::SeqCst);
-
-        Some(Self { device_name, device_path, mode: cfg.mode, stop, thread: Some(thread) })
+            .spawn(move || {
+                let _ready = WorkerReady::mark(&BUTTON_WORKER_ACTIVE);
+                button_main(button_rx, button_panel, on_mute);
+            })
+            .map_err(|e| loge!("ikernel: pen: side button thread: {}", e))
+            .ok();
+        let thread = match std::thread::Builder::new().name("xh-ik-pen".into()).spawn(move || {
+            let _ready = WorkerReady::mark(&BUTTON_READER_ACTIVE);
+            read_main(device, rot, cfg, stop_rx, panel, on_touch, button_tx);
+        }) {
+            Ok(thread) => thread,
+            Err(e) => {
+                loge!("ikernel: pen thread: {}", e);
+                // The failed spawn drops its captured sender; the button worker can exit.
+                if let Some(worker) = button_thread {
+                    let _ = worker.join();
+                }
+                return None;
+            }
+        };
+        Some(Self { device_name, device_path, mode: cfg.mode, stop, thread: Some(thread), button_thread })
     }
 
     pub fn mode(&self) -> PenMode {
@@ -535,13 +561,16 @@ impl PenReader {
         &self.device_path
     }
 
-    /// Wakes the reader thread cleanly via eventfd, releases any active contact, and joins it.
+    /// Wakes the reader thread via eventfd, releases any active contact or button, and joins both workers.
     pub fn stop(&mut self) {
-        BUTTON_READER_ACTIVE.store(false, Ordering::SeqCst);
-        let one: u64 = 1;
-        // SAFETY: writes 8 bytes to our eventfd.
-        unsafe { libc::write(self.stop.as_raw_fd(), (&raw const one).cast(), 8) };
         if let Some(t) = self.thread.take() {
+            BUTTON_READER_ACTIVE.store(false, Ordering::SeqCst);
+            let one: u64 = 1;
+            // SAFETY: writes 8 bytes to our eventfd.
+            unsafe { libc::write(self.stop.as_raw_fd(), (&raw const one).cast(), 8) };
+            let _ = t.join();
+        }
+        if let Some(t) = self.button_thread.take() {
             let _ = t.join();
         }
     }
@@ -650,6 +679,9 @@ fn button_main(rx: mpsc::Receiver<PenButtonEvent>, panel: Arc<Panel>, on_mute: B
     while let Ok(event) = rx.recv() {
         match event {
             PenButtonEvent::Down => {
+                if !BUTTON_READER_ACTIVE.load(Ordering::SeqCst) {
+                    continue; // after stop or device loss, release holds but do not start a new action
+                }
                 let action = button_action();
                 if action == PenButtonAction::Off || active_action.is_some() {
                     continue;
@@ -973,6 +1005,17 @@ mod tests {
         );
         assert_eq!(sink.drain().2, [Up, Down, Up, Down]);
         assert!(sink.drain().2.is_empty());
+    }
+
+    #[test]
+    fn worker_readiness_clears_when_worker_exits() {
+        let status = AtomicBool::new(false);
+        assert!(!status.load(Ordering::SeqCst));
+        {
+            let _ready = WorkerReady::mark(&status);
+            assert!(status.load(Ordering::SeqCst));
+        }
+        assert!(!status.load(Ordering::SeqCst));
     }
 
     #[test]
