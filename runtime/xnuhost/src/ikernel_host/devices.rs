@@ -15,7 +15,7 @@
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use onebridges::audio::{proto::AU_MAX_FRAMES, AudioBackend, AudioHelper};
@@ -176,24 +176,38 @@ pub fn torch_main(mut sock: UnixStream, helper_path: String) {
 // ---- audio and volume ------------------------------------------------------------------------------------------------
 
 /// The speaker's volume from the volume link, as f32 bits (1.0 until iOS says).
-pub struct Volume(AtomicU32);
+pub struct Volume {
+    level: AtomicU32,
+    muted: AtomicBool,
+}
 
 impl Default for Volume {
     fn default() -> Self {
-        Volume(AtomicU32::new(f32::NAN.to_bits()))
+        Self { level: AtomicU32::new(f32::NAN.to_bits()), muted: AtomicBool::new(false) }
     }
 }
 
 impl Volume {
     fn raw(&self) -> f32 {
-        f32::from_bits(self.0.load(Ordering::Relaxed))
+        f32::from_bits(self.level.load(Ordering::Relaxed))
     }
     #[cfg(test)]
     pub fn get(&self) -> f32 {
-        self.raw().min(1.0)
+        if self.is_muted() {
+            0.0
+        } else {
+            self.raw().min(1.0)
+        }
     }
     pub fn set(&self, v: f32) {
-        self.0.store(v.to_bits(), Ordering::Relaxed);
+        self.level.store(v.to_bits(), Ordering::Relaxed);
+    }
+    /// Toggle the host-side speaker mute (the S Pen button's Mute/Unmute action); returns the new state.
+    pub fn toggle_muted(&self) -> bool {
+        !self.muted.fetch_xor(true, Ordering::SeqCst)
+    }
+    pub fn is_muted(&self) -> bool {
+        self.muted.load(Ordering::SeqCst)
     }
 }
 
@@ -274,8 +288,18 @@ fn pump_pcm(
         let usable = total - (total % frame_bytes);
         if usable > 0 {
             let gain = volume.raw();
-            let request = (handoff && gain.is_finite()).then_some(gain);
-            scale_pcm(&buf[..usable], if request.is_some() { 1.0 } else { gain.min(1.0) }, &mut pcm);
+            // S Pen mute is a separate software control. Silent packets must not turn into
+            // writes of zero to Android's speaker index or undo that mute on a slider change.
+            let muted = volume.is_muted();
+            let request = (handoff && !muted && gain.is_finite()).then_some(gain);
+            let scale = if muted {
+                0.0
+            } else if request.is_some() {
+                1.0
+            } else {
+                gain.min(1.0)
+            };
+            scale_pcm(&buf[..usable], scale, &mut pcm);
             let out: &[i16] = if f.channels == 1 {
                 stereo.clear();
                 stereo.extend(pcm.iter().flat_map(|&v| [v, v]));
@@ -447,6 +471,14 @@ mod tests {
         assert_eq!(v.get(), 1.0);
         v.set(0.25);
         assert_eq!(v.get(), 0.25);
+        assert!(v.toggle_muted());
+        assert!(v.is_muted());
+        assert_eq!(v.get(), 0.0);
+        v.set(0.75);
+        assert_eq!(v.get(), 0.0);
+        assert!(!v.toggle_muted());
+        assert!(!v.is_muted());
+        assert_eq!(v.get(), 0.75);
     }
 
     #[test]
