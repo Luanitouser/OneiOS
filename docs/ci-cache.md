@@ -75,6 +75,13 @@ exercises the same refusal checks, and requires byte-for-byte reproducibility.
 The existing production package job still builds and checks the normal
 LTO-enabled release artifacts on every applicable run.
 
+## Shared Linux CLI
+
+The Linux producer builds its host CLI without downloading the Android NDK or
+adding Rust cross targets. The Android and package runners still select the
+pinned NDK and their own Rust targets. They use the same-run Linux CLI after
+checkout and SHA-256 verification rather than compiling their own copies.
+
 ## macOS Reims host compiler
 
 The Reims workflow uses an optimized macOS-only `oneios-tool` to orchestrate

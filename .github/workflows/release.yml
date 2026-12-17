@@ -406,19 +406,15 @@ jobs:
       CARGO_PROFILE_RELEASE_LTO: 'off'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Cache the pinned NDK
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (Node 24)
-        with:
-          path: /usr/local/lib/android/sdk/ndk/28.2.13676358
-          key: ci-ndk-28.2.13676358
       - name: Cache Rust toolchain
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (Node 24)
         with:
           path: ~/.rustup
           key: ci-rustup-${{ runner.os }}-stable-v1
-      - name: Set up NDK 28.2.13676358 and Rust targets
+      - name: Set up the host Rust toolchain
         env:
           SKIP_TOOL_BUILD: '1'
+          RUST_HOST_ONLY: '1'
         run: .github/scripts/setup-build.sh
       - name: Cache Cargo workspace build inputs
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -427,7 +423,7 @@ jobs:
           shared-key: ci-linux-tool-host-v1
           cache-workspace-crates: true
           cache-bin: false
-          env-vars: ANDROID_NDK_ROOT ImageOS CARGO_PROFILE_RELEASE
+          env-vars: ImageOS CARGO_PROFILE_RELEASE
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Build the Linux oneios-tool once
         run: |
