@@ -161,8 +161,8 @@ The switch takes `engine=gunyah` (from the app, or `engine=gunyah` in `xnuhost.c
 its preflight it starts the runtime's Gunyah session, `runtime/scripts/oneios_gunyah.sh`, the same way as the KernelSU
 boot module does. That session stops One UI, runs crosvm (`lib/gunyah/crosvm`) on `/dev/gunyah` through
 `bin/oneios-gunyah` and owns the return to One UI. The switch refuses `engine=gunyah` when `/dev/gunyah`, the session,
-`bin/oneios-gunyah`, `lib/gunyah/crosvm` or the staged images are missing. xnuhost's `vm-backend` default stays
-`xnuhost`. Section 9 has the whole Galaxy S25 build.
+`bin/oneios-gunyah`, `lib/gunyah/crosvm`, the staged images or the staged host modules are missing. xnuhost's
+`vm-backend` default stays `xnuhost`. Section 9 has the whole Galaxy S25 build.
 
 Prelink the resulting `xnu.macho` into a native VM `kernel.kc` before building the image set (see [building.md](building.md)
 section 3 and [kernel/prelink/README.md](../kernel/prelink/README.md)).
@@ -346,7 +346,8 @@ haptics, sensors and the hardware video codecs with no Android HAL, about 7.1 to
 | the launch plan, KMS sentinel, Wi-Fi and hardware bridges | `runtime/gunyah/` (`bin/oneios-gunyah`), `runtime/bridges/` | `oneios-tool build runtime` |
 | the session (stops One UI, starts crosvm, returns) | `runtime/scripts/oneios_gunyah.sh` | packed by `build package --with-gunyah` |
 | the KernelSU boot module | `runtime/gunyah/ksu/oneios-gunyah-boot` | packed by `build package --with-gunyah` |
-| crosvm, edk2, host modules, hugepage module | patches in `runtime/gunyah/patches/`, shims in `runtime/gunyah/shim/` | `oneios-tool build gunyah host` |
+| crosvm, edk2 (in the package's `lib/gunyah`) | patches in `runtime/gunyah/patches/`, shims in `runtime/gunyah/shim/` | `oneios-tool build gunyah crosvm edk2` |
+| the GPL-2.0 host modules and the hugepage module (never in the package) | patches in `runtime/gunyah/patches/` | `oneios-tool build gunyah host-mods hugepage`, then `build gunyah stage` |
 | UniXNU.efi, DarwinBoot.efi, verified root, ADT, trust cache, boot disk | `out/gunyah/` | `oneios-tool build gunyah loaders policies adt disk` |
 
 `oneios-tool build gunyah` fetches each pinned project into `out/gunyah/src` at its commit and applies the patches. The
@@ -378,19 +379,22 @@ oneios-tool build guest
 # 5. The firmware loaders, the ADT and trust cache, and the boot disk
 oneios-tool build gunyah loaders adt disk
 
-# 6. crosvm, edk2 and the host modules, then the runtime package that carries them in lib/gunyah
+# 6. crosvm, edk2 and the host modules, then the runtime package that carries crosvm and edk2 in lib/gunyah
 oneios-tool build gunyah host
 oneios-tool build runtime
 oneios-tool build package --with-gunyah
 
-# 7. On the phone: the package (as for every engine), then the images and the disk
+# 7. On the phone: the package (as for every engine), then the images, the disk and the GPL-2.0 host modules
 oneios-tool build gunyah stage
 ```
 
 `oneios-tool build gunyah all` runs steps 2, 5 and 6's `host` in one command once steps 1, 3 and 4 are done. Install
 the boot module on the phone with `oneios_gunyah.sh --install-ksu-module` from the staged runtime. It also installs the
-`gh-hugepage-reserve` module when the package carries it. Then pick the Gunyah engine in the app, or run the session
-from the KernelSU module's action button.
+`gh-hugepage-reserve` module when `build gunyah stage` put it on the phone. Then pick the Gunyah engine in the app, or
+run the session from the KernelSU module's action button.
+
+The host modules are GPL-2.0, so they never enter the MIT runtime package (section 4, and the package refuses any
+`.ko`). `build gunyah stage` pushes them to `/data/local/tmp/oneos-ios/mods`, and the session loads them from there.
 
 ### Not yet done
 

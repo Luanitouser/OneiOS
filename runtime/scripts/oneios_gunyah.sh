@@ -5,7 +5,8 @@
 #
 # oneios_switch.sh starts this script from the runtime package. It is also the KernelSU boot module's runner.
 # The session's state (images, data.img, sockets, logs) is in ONEIOS_GUNYAH_STAGE, /data/local/tmp/oneos-ios by
-# default. crosvm, the UEFI image and the host modules are in the runtime package's lib/gunyah. The bridges, the KMS
+# default. crosvm and the UEFI image are in the runtime package's lib/gunyah. The GPL-2.0 host modules never enter the
+# package: `oneios-tool build gunyah stage` puts them in the stage's mods and ksu folders. The bridges, the KMS
 # sentinel and crosvm's command line come from bin/oneios-gunyah.
 #
 # The way back to One UI: the KMS sentinel holds /data/local/tmp/crosvm-kms.lock. Vol+ and Vol- for 1.5 s, or the
@@ -19,8 +20,10 @@ GUNYAH_LIB="${RUNTIME}/lib/gunyah"
 CROSVM="${GUNYAH_LIB}/crosvm"
 FIRMWARE="${GUNYAH_LIB}/edk2-gunyah.fd"
 KSU_MODULE_SRC="${GUNYAH_LIB}/ksu/oneios-gunyah-boot"
-HP_MODULE_SRC="${GUNYAH_LIB}/ksu/gh-hugepage-reserve"
+
 STAGE="${ONEIOS_GUNYAH_STAGE:-/data/local/tmp/oneos-ios}"
+MODS="${STAGE}/mods"
+HP_MODULE_SRC="${STAGE}/ksu/gh-hugepage-reserve"
 
 SWITCH_MODE="full"          # fast | freeze | full (stops zygote/system_server and the softdog)
 MEM_MIB=0                   # 0 = fit the hugepage pool, up to MAX_MEM_MIB
@@ -96,7 +99,7 @@ install_ksu_module() {
     # Cris's own module had the id oneos-ios-boot. Two modules would start two sessions.
     [ -d /data/adb/modules/oneos-ios-boot ] && touch /data/adb/modules/oneos-ios-boot/remove
     for f in service.sh boot-completed.sh action.sh uninstall.sh; do sh -n "${KSU_BOOT_DIR}/${f}"; done
-    # Cris's gh-hugepage-reserve module (oneios-tool build gunyah hugepage), when the package carries it.
+    # Cris's gh-hugepage-reserve module (oneios-tool build gunyah hugepage), when `build gunyah stage` put it on the phone.
     # The session sets its settings.prop itself, so a settings.prop on the phone is kept.
     if [ -d "${HP_MODULE_SRC}" ]; then
         mkdir -p "${HP_MODULE_DIR}"
@@ -151,6 +154,10 @@ for f in "${GUNYAH_BIN}" "${CROSVM}"; do
     [ -x "$f" ] || { echo "oneios_gunyah.sh: ${f} is missing; build the runtime package with --with-gunyah" >&2; exit 1; }
 done
 [ -f "${FIRMWARE}" ] || { echo "oneios_gunyah.sh: ${FIRMWARE} is missing" >&2; exit 1; }
+for m in gunyah-host-share gh-unmovable udmabuf; do
+    [ -f "${MODS}/${m}-gki-6.6.ko" ] ||
+        { echo "oneios_gunyah.sh: ${MODS}/${m}-gki-6.6.ko is missing; stage it with oneios-tool build gunyah stage" >&2; exit 1; }
+done
 mkdir -p "${STAGE}/logs"
 ORIG_P0_MAX="$(cat /sys/devices/system/cpu/cpufreq/policy0/cpuinfo_max_freq 2>/dev/null || echo 3532800)"
 ORIG_P6_MAX="$(cat /sys/devices/system/cpu/cpufreq/policy6/cpuinfo_max_freq 2>/dev/null || echo 4473600)"
@@ -576,16 +583,16 @@ if [ -f "${STAGE}/hw-bridge.pid" ]; then
 fi
 
 echo "==> Loading Gunyah GKI 6.6 host modules (share, unmovable, kCFI-safe udmabuf msm_prime)..."
-lsmod | grep -q gunyah_host_share || insmod "${GUNYAH_LIB}/mods/gunyah-host-share-gki-6.6.ko"
-lsmod | grep -q gh_unmovable      || insmod "${GUNYAH_LIB}/mods/gh-unmovable-gki-6.6.ko"
+lsmod | grep -q gunyah_host_share || insmod "${MODS}/gunyah-host-share-gki-6.6.ko"
+lsmod | grep -q gh_unmovable      || insmod "${MODS}/gh-unmovable-gki-6.6.ko"
 if lsmod | grep -q udmabuf; then
     if ! ls /sys/module/udmabuf*/parameters/msm_prime >/dev/null 2>&1; then
         echo "    Reloading udmabuf module to enable msm_prime..."
         MOD_NAME="$(lsmod | awk '/udmabuf/{print $1; exit}')"
-        [ -n "${MOD_NAME}" ] && rmmod "${MOD_NAME}" 2>/dev/null && insmod "${GUNYAH_LIB}/mods/udmabuf-gki-6.6.ko" || echo "    (udmabuf reload deferred until reboot)"
+        [ -n "${MOD_NAME}" ] && rmmod "${MOD_NAME}" 2>/dev/null && insmod "${MODS}/udmabuf-gki-6.6.ko" || echo "    (udmabuf reload deferred until reboot)"
     fi
 else
-    insmod "${GUNYAH_LIB}/mods/udmabuf-gki-6.6.ko"
+    insmod "${MODS}/udmabuf-gki-6.6.ko"
 fi
 
 echo "==> Waking S25 display & acquiring wake_lock BEFORE stopping One UI..."

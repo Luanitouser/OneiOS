@@ -231,10 +231,11 @@ See [the SAPD build](../../docs/sapd.md#the-build) for the complete kit.
 | `policies` | `out/gunyah/verified-root/` (owner key, `RootAnchor.c`, `root-policies.bin`) | openssl, the image set |
 | `adt` | `out/gunyah/efi/kernel.kc.adt`, `kernel.kc.trustcache` | `external/UniXNU-droidvm`, the kernel inputs |
 | `disk` | `out/gunyah/droidvm-disk.img` | dosfstools, mtools, the prelinked kernel |
-| `stage` | the images and the disk in `/data/local/tmp/oneos-ios` on the phone | adb, root |
+| `stage` | the images, the disk, the host modules and the hugepage module in `/data/local/tmp/oneos-ios` on the phone | adb, root |
 
 `host` is `crosvm edk2 host-mods hugepage`. `all` is `host loaders policies adt disk`. `stage` runs only when named.
-`build package --with-gunyah` puts `out/gunyah/host` in the package's `lib/gunyah`. docs/gunyah.md section 9 gives the
+`build package --with-gunyah` puts crosvm and `edk2-gunyah.fd` from `out/gunyah/host` in the package's `lib/gunyah`.
+The GPL-2.0 modules never enter the package: `stage` pushes them to the phone. docs/gunyah.md section 9 gives the
 order of the whole build. Exit status: 0; 1 for a failed component (`build gunyah: WHY`); 2 for a wrong command line.
 
 ## build kit: the SAPD kit release archive (2026-12-10)

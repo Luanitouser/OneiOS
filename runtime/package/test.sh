@@ -387,13 +387,25 @@ if [ ! -f "$ROOT/runtime/gunyah/Cargo.toml" ]; then
   GUNYAH_BIN=$T/x/bin/bridgectl "${FAST_PACKAGE[@]}" --with-gunyah $V > "$T/log" 2>&1 ||
     { cat "$T/log"; fail "--with-gunyah with GUNYAH_BIN"; }
 else
-  "${FAST_PACKAGE[@]}" --with-gunyah $V > "$T/log" 2>&1 ||
+  rc=0; GUNYAH_HOST_DIR=$T/gunyah-host "${FAST_PACKAGE[@]}" --with-gunyah $V > "$T/log" 2>&1 || rc=$?
+  [ "$rc" = 1 ] && grep -q 'with-gunyah requires .*gunyah-host/crosvm' "$T/log" ||
+    { cat "$T/log"; fail "--with-gunyah without crosvm: exit $rc"; }
+  mkdir -p "$T/gunyah-host/mods"
+  printf '#!/bin/sh\n' > "$T/gunyah-host/crosvm"
+  : > "$T/gunyah-host/edk2-gunyah.fd"
+  : > "$T/gunyah-host/mods/udmabuf-gki-6.6.ko"
+  GUNYAH_HOST_DIR=$T/gunyah-host "${FAST_PACKAGE[@]}" --with-gunyah $V > "$T/log" 2>&1 ||
     { cat "$T/log"; fail "--with-gunyah with runtime/gunyah"; }
+  zstd -dc "$P" | tar -xO runtime.json > "$T/m.json"
+  [ "$("${J[@]}" get "$T/m.json" 'files[path=lib/gunyah/crosvm].mode')" = 0755 ] ||
+    { cat "$T/m.json"; fail "lib/gunyah/crosvm is not listed as 0755"; }
+  zstd -dc "$P" | tar -t > "$T/list"
+  ! grep -q '\.ko$' "$T/list" || fail "--with-gunyah packed a .ko (the host modules go on the phone with build gunyah stage)"
 fi
 zstd -dc "$P" | tar -xO runtime.json > "$T/m.json"
 [ "$("${J[@]}" get "$T/m.json" gunyah_runner)" = bin/oneios-gunyah ] ||
   { cat "$T/m.json"; fail "runtime.json missing gunyah_runner: bin/oneios-gunyah"; }
 [ "$("${J[@]}" get "$T/m.json" 'files[path=bin/oneios-gunyah].mode')" = 0755 ] ||
   { cat "$T/m.json"; fail "bin/oneios-gunyah is not listed as 0755"; }
-ok "optional Gunyah runner: --with-gunyah stages bin/oneios-gunyah (0755) and records gunyah_runner in runtime.json"
+ok "optional Gunyah runner: --with-gunyah stages bin/oneios-gunyah and lib/gunyah/crosvm (0755), no .ko, and records gunyah_runner in runtime.json"
 echo "all $pass tests passed"
