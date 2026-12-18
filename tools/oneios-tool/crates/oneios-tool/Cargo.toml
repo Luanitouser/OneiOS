@@ -33,6 +33,7 @@ oneios-common.workspace = true
 rayon.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+xnuloader.workspace = true
 
 [dev-dependencies]
 # tests/serve.rs: the lines of `serve`, and SIGTERM to it
