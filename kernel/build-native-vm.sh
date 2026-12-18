@@ -17,6 +17,9 @@
 #   CLEAN=1               remove the build tree first
 #   JOBS=N                parallelism
 #   XNU_LINUX_PREFIX=...  xnu-linux-toolchain prefix on Linux (default $ROOT/out/toolchain)
+#   GUNYAH_OVERLAY=1|0    apply the Galaxy S25 Gunyah patches by Cris (kernel/native-vm/gunyah) in an isolated
+#                         worktree (default 1: the Galaxy S25 Ultra on Gunyah is the default native target); 0 builds
+#                         the plain native tree for /dev/kvm
 #
 # Output: $KERNEL_OUT/builds/<build id>/ (xnu.macho, xnu.macho.build.json, series.txt), linked as
 # $KERNEL_OUT/current. Never modifies kernel/build-hosted.sh or oneios_hosted_defconfig.
@@ -46,6 +49,9 @@ Environment:
   STAGE             prepare | build (default: build).
   CLEAN             1 to remove the UniXNU build tree before building.
   JOBS              Parallel build jobs.
+  GUNYAH_OVERLAY    1 (default): apply kernel/native-vm/gunyah (Galaxy S25 Gunyah patches by Cris) in an
+                    isolated git worktree under KERNEL_OUT; this checkout and the hosted kernel stay unchanged.
+                    0: build the plain native tree (generic /dev/kvm).
 EOF
 }
 
@@ -60,6 +66,9 @@ while [ $# -gt 0 ]; do
 done
 
 CONFIG_NAME=${KERNEL_DEFCONFIG:-oneios_defconfig}
+GUNYAH_OVERLAY=${GUNYAH_OVERLAY:-1}
+GUNYAH_DIR=$ROOT/kernel/native-vm/gunyah
+case "$GUNYAH_OVERLAY" in 0|1) ;; *) die "GUNYAH_OVERLAY must be 0 or 1" ;; esac
 DEFCONFIG_PATH=$ROOT/kernel/device/configs/$CONFIG_NAME
 OUT_DIR=${KERNEL_OUT:-$ROOT/out/kernel-native-vm}
 HOST=$(uname -s)
@@ -122,6 +131,37 @@ report_gunyah_compat() {
   fi
 }
 
+# 5. The Gunyah overlay (Galaxy S25 patches by Cris, docs/gunyah.md). The patches change files that the hosted kernel
+# also builds from (board.toml, the series, drivers), so they go only into a worktree of their own, never into $ROOT.
+gunyah_patches() { find "$GUNYAH_DIR/$1" -maxdepth 1 -name "$2" -type f 2>/dev/null | sort; }
+prepare_gunyah_tree() {
+  local tree=$OUT_DIR/src p
+  command -v git >/dev/null 2>&1 && git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1 \
+    || die "GUNYAH_OVERLAY=1 needs a git checkout (it builds in a worktree); set GUNYAH_OVERLAY=0 for the plain tree"
+  command -v patch >/dev/null 2>&1 || die "missing host tool: patch"
+  mkdir -p "$OUT_DIR"
+  if [ -e "$tree" ]; then
+    git -C "$ROOT" worktree remove --force "$tree" 2>/dev/null || rm -rf "${tree:?}"
+  fi
+  git -C "$ROOT" worktree prune
+  git -C "$ROOT" worktree add --quiet --detach "$tree" HEAD
+  echo "build-native-vm: gunyah overlay: worktree $tree at $(git -C "$tree" rev-parse --short HEAD) (uncommitted changes are not in it)"
+  cp -f $(gunyah_patches oneios 'oneos-gunyah-*.patch') "$tree/kernel/device/patches/xnu-12377/"
+  mkdir -p "$tree/kernel/patches/armcpu"
+  cp -f $(gunyah_patches armcpu '*.patch') "$tree/kernel/patches/armcpu/"
+  for p in $(gunyah_patches oneios '0*.patch'); do
+    echo "build-native-vm: gunyah overlay: applying ${p#"$ROOT"/}"
+    patch -d "$tree" -tNp1 --no-backup-if-mismatch -s < "$p" || die "${p#"$ROOT"/} does not apply to $(git -C "$ROOT" rev-parse --short HEAD)"
+  done
+  EXTERNAL_DIR=$tree/external "$tree/kernel/fetch.sh"
+  for p in $(gunyah_patches unixnu-droidvm '*.patch'); do
+    echo "build-native-vm: gunyah overlay: applying ${p#"$ROOT"/} to external/UniXNU-droidvm"
+    patch -d "$tree/external/UniXNU-droidvm" -tNp1 --no-backup-if-mismatch -s < "$p" \
+      || die "${p#"$ROOT"/} does not apply to external/UniXNU-droidvm"
+  done
+  BUILD_ROOT=$tree
+}
+
 if [ "$check_only" = 1 ]; then
   echo "build-native-vm: host=$HOST tools=ok"
   echo "build-native-vm: defconfig=$CONFIG_NAME (verified: no CONFIG_XNU_HOSTED=y)"
@@ -136,15 +176,26 @@ if [ "$check_only" = 1 ]; then
     fi
   fi
   report_gunyah_compat
+  if [ "$GUNYAH_OVERLAY" = 1 ]; then
+    echo "build-native-vm: gunyah overlay: on ($(gunyah_patches oneios '0*.patch' | wc -l) tree patches, $(gunyah_patches oneios 'oneos-gunyah-*.patch' | wc -l) XNU series patches, $(gunyah_patches armcpu '*.patch' | wc -l) ArmCpu, $(gunyah_patches unixnu-droidvm '*.patch' | wc -l) UniXNU-droidvm; worktree $OUT_DIR/src)"
+  else
+    echo "build-native-vm: gunyah overlay: off (plain native tree)"
+  fi
   echo "build-native-vm: preflight ok (native-EL1 virtio XNU; host-tested only — not yet booted on a phone)"
   exit 0
 fi
 
 report_gunyah_compat
+BUILD_ROOT=$ROOT
+if [ "$GUNYAH_OVERLAY" = 1 ]; then
+  prepare_gunyah_tree
+  # The worktree shares this checkout's toolchain rather than building a second one.
+  export XNU_LINUX_PREFIX=${XNU_LINUX_PREFIX:-$ROOT/out/toolchain}
+fi
 export KERNEL_DEFCONFIG=$CONFIG_NAME
 export KERNEL_OUT=$OUT_DIR
-echo "build-native-vm: building native-EL1 virtio XNU (defconfig=$KERNEL_DEFCONFIG, out=$KERNEL_OUT)"
+echo "build-native-vm: building native-EL1 virtio XNU (defconfig=$KERNEL_DEFCONFIG, out=$KERNEL_OUT, gunyah overlay=$GUNYAH_OVERLAY)"
 case "$HOST" in
-  Linux) exec "$ROOT/kernel/build-linux.sh" ;;
-  Darwin) exec "$ROOT/kernel/build-macos.sh" ;;
+  Linux) exec "$BUILD_ROOT/kernel/build-linux.sh" ;;
+  Darwin) exec "$BUILD_ROOT/kernel/build-macos.sh" ;;
 esac
