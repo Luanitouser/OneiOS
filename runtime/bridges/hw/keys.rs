@@ -99,12 +99,14 @@ pub fn discover_key_devices() -> Vec<KeyDevice> {
         let Ok(cpath) = CString::new(dev_path.as_os_str().as_encoded_bytes()) else {
             continue;
         };
+        // SAFETY: the path is a NUL-terminated CString that lives for the call.
         let fd = unsafe { libc::open(cpath.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC) };
         if fd < 0 {
             eprintln!("[hw-buttons] open {} failed: {}", dev_path.display(), io::Error::last_os_error());
             continue;
         }
         let dev_name = fs::read_to_string(base.join("name")).unwrap_or_default().trim().to_string();
+        // SAFETY: the descriptor was just returned by a successful call and nothing else owns it.
         out.push(KeyDevice { name: dev_name, path: dev_path, fd: unsafe { OwnedFd::from_raw_fd(fd) } });
     }
     out
@@ -257,6 +259,7 @@ pub fn spawn(
             }
 
             let timeout = chord.next_timeout_ms();
+            // SAFETY: the pollfd memory is live and the count passed matches it.
             let ret = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, timeout) };
             if ret < 0 {
                 let err = io::Error::last_os_error();
@@ -284,6 +287,7 @@ pub fn spawn(
                     continue;
                 }
                 loop {
+                    // SAFETY: the descriptor is open, and the buffer is live and at least the length passed.
                     let n = unsafe {
                         libc::read(
                             dev.fd.as_raw_fd(),

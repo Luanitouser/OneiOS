@@ -22,6 +22,7 @@
 //! (`build image --vm-backend gunyah`) and the GPU add-on (`build guest metal`) are OneiOS's own commands:
 //! docs/gunyah.md section 9 gives the order.
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod adt;
 mod crosvm;
 mod firmware;
@@ -429,7 +430,10 @@ fn execute(ctx: &Ctx, component: Component) -> Result<()> {
         Component::Hugepage => modules::hugepage(ctx),
         Component::Loaders => firmware::loaders(ctx),
         Component::Policies => policies::build(ctx),
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         Component::Adt => adt::build(ctx),
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        Component::Adt => Err("build gunyah adt runs on Linux (the XNU loader's device-tree codec)".to_owned()),
         Component::Disk => firmware::disk(ctx),
         Component::Stage => stage::push(ctx),
     }

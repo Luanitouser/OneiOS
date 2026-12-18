@@ -82,6 +82,7 @@ impl Sender {
         let Some(fd) = fd else { return };
         let max_tries = if reliable { 8 } else { 1 };
         for attempt in 0..max_tries {
+            // SAFETY: the descriptor is open, and the packet is live and its length is passed.
             let ret = unsafe {
                 libc::send(fd, pkt.as_ptr() as *const libc::c_void, pkt.len(), libc::MSG_NOSIGNAL | libc::MSG_DONTWAIT)
             };
@@ -91,6 +92,7 @@ impl Sender {
             let err = io::Error::last_os_error();
             if err.kind() == io::ErrorKind::WouldBlock && reliable && attempt + 1 < max_tries {
                 let mut pfd = libc::pollfd { fd, events: libc::POLLOUT, revents: 0 };
+                // SAFETY: the pollfd memory is live and the count passed matches it.
                 let _ = unsafe { libc::poll(&mut pfd, 1, 25) };
                 continue;
             }
@@ -581,10 +583,8 @@ impl Bridges {
                                     let wait_ms = u64::from(set.fade_ms.min(500)) + 25;
                                     std::thread::spawn(move || {
                                         std::thread::sleep(std::time::Duration::from_millis(wait_ms));
-                                        if gen_ref.load(Ordering::SeqCst) == gen {
-                                            if fs::write(&node, b"0\n").is_ok() {
-                                                blanked.store(true, Ordering::Release);
-                                            }
+                                        if gen_ref.load(Ordering::SeqCst) == gen && fs::write(&node, b"0\n").is_ok() {
+                                            blanked.store(true, Ordering::Release);
                                         }
                                     });
                                 }
@@ -604,10 +604,8 @@ impl Bridges {
                             sensors::display(on);
                             if on {
                                 let (lvl, lin) = self.last_lit.lock().map(|g| *g).unwrap_or((32768, false));
-                                if self.panel_blanked.swap(false, Ordering::AcqRel) {
-                                    if b.level() == 0 && lvl > 0 {
-                                        b.set(lvl, lin, 0);
-                                    }
+                                if self.panel_blanked.swap(false, Ordering::AcqRel) && b.level() == 0 && lvl > 0 {
+                                    b.set(lvl, lin, 0);
                                 }
                                 if let Some(dim) = &self.dimmer {
                                     // Let CoreBrightness's wake fade-in drive alpha smoothly from 0;
@@ -633,10 +631,11 @@ impl Bridges {
                                     let blanked = Arc::clone(&self.panel_blanked);
                                     std::thread::spawn(move || {
                                         std::thread::sleep(std::time::Duration::from_millis(25));
-                                        if gen_ref.load(Ordering::SeqCst) == gen && !brightness::display_on() {
-                                            if fs::write(&node, b"0\n").is_ok() {
-                                                blanked.store(true, Ordering::Release);
-                                            }
+                                        if gen_ref.load(Ordering::SeqCst) == gen
+                                            && !brightness::display_on()
+                                            && fs::write(&node, b"0\n").is_ok()
+                                        {
+                                            blanked.store(true, Ordering::Release);
                                         }
                                     });
                                 }
@@ -706,12 +705,15 @@ impl Bridges {
 
 fn bind_seqpacket(path: &Path) -> io::Result<OwnedFd> {
     let _ = fs::remove_file(path);
+    // SAFETY: socket() takes no pointers.
     let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC, 0) };
     if fd < 0 {
         return Err(io::Error::last_os_error());
     }
+    // SAFETY: the descriptor was just returned by a successful call and nothing else owns it.
     let owned = unsafe { OwnedFd::from_raw_fd(fd) };
 
+    // SAFETY: a plain C struct of integers and byte arrays, for which all zero bytes is a valid value.
     let mut addr: libc::sockaddr_un = unsafe { mem::zeroed() };
     addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
     let cpath = CString::new(path.as_os_str().as_encoded_bytes())
@@ -725,9 +727,11 @@ fn bind_seqpacket(path: &Path) -> io::Result<OwnedFd> {
     }
 
     let addr_len = (mem::offset_of!(libc::sockaddr_un, sun_path) + bytes.len()) as libc::socklen_t;
+    // SAFETY: the descriptor is open, and addr is a live sockaddr_un whose length is passed.
     if unsafe { libc::bind(owned.as_raw_fd(), &addr as *const _ as *const libc::sockaddr, addr_len) } < 0 {
         return Err(io::Error::last_os_error());
     }
+    // SAFETY: listen() takes no pointers.
     if unsafe { libc::listen(owned.as_raw_fd(), 4) } < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -736,6 +740,7 @@ fn bind_seqpacket(path: &Path) -> io::Result<OwnedFd> {
 
 fn poll_readable(fd: RawFd, timeout_ms: i32) -> io::Result<bool> {
     let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+    // SAFETY: the pollfd memory is live and the count passed matches it.
     let ret = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
     if ret < 0 {
         let err = io::Error::last_os_error();
@@ -846,6 +851,7 @@ pub fn run(args: Vec<String>) -> i32 {
         std::process::exit(2);
     };
 
+    // SAFETY: on_signal only stores to an atomic, which is async-signal-safe; SIG_IGN takes no handler.
     unsafe {
         libc::signal(libc::SIGINT, on_signal as *const () as usize);
         libc::signal(libc::SIGTERM, on_signal as *const () as usize);
@@ -1037,6 +1043,7 @@ pub fn run(args: Vec<String>) -> i32 {
             Ok(true) => {}
         }
 
+        // SAFETY: the listener is open, and null address pointers ask for no peer address.
         let client_fd = unsafe {
             libc::accept4(listener.as_raw_fd(), std::ptr::null_mut(), std::ptr::null_mut(), libc::SOCK_CLOEXEC)
         };
@@ -1047,8 +1054,10 @@ pub fn run(args: Vec<String>) -> i32 {
             }
             continue;
         }
+        // SAFETY: the descriptor was just returned by a successful call and nothing else owns it.
         let client = unsafe { OwnedFd::from_raw_fd(client_fd) };
         let sockbuf: libc::c_int = 256 * 1024;
+        // SAFETY: the descriptor is open, and the option value is a live c_int whose size is passed.
         unsafe {
             libc::setsockopt(
                 client.as_raw_fd(),
@@ -1077,6 +1086,7 @@ pub fn run(args: Vec<String>) -> i32 {
                 }
                 Ok(true) => {}
             }
+            // SAFETY: the descriptor is open, and the buffer is live and its length is passed.
             let n = unsafe { libc::recv(client.as_raw_fd(), buf.as_mut_ptr() as *mut libc::c_void, buf.len(), 0) };
             if n < 0 {
                 let err = io::Error::last_os_error();

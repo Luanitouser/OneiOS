@@ -18,6 +18,9 @@ use crate::sensors::qrtr::{self, Server};
 use crate::sensors::sns::{self, Sns, Suid};
 use crate::sensors::{self, Hub, Kind, LightFn, Listeners, Motion, MotionFn, PressureFn, ProximityFn};
 
+/// The last motion frame sent to the guest (14 fields) and when it was sent.
+type LastMotion = ([i32; 14], Instant);
+
 const MSG_CAL_EVENT: u32 = 1022; // SNS_CAL_MSGID_SNS_CAL_EVENT
 
 fn parse_prox_std_event(p: &[u8]) -> Option<(bool, u32)> {
@@ -37,7 +40,7 @@ fn parse_prox_std_event(p: &[u8]) -> Option<(bool, u32)> {
     //   5 => calibration/debug heartbeat (-1.0, ignored by Samsung HAL)
     match code {
         1 => Some((true, raw)),
-        2 | 3 | 4 => Some((false, raw)),
+        2..=4 => Some((false, raw)),
         _ => None,
     }
 }
@@ -619,6 +622,7 @@ impl MotionBridge {
         let accept_thread = thread::Builder::new().name("hw-motion-acc".to_string()).spawn(move || {
             while !accept_stop.load(Ordering::Relaxed) {
                 let mut pfd = libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+                // SAFETY: the pollfd memory is live and the count passed matches it.
                 let ret = unsafe { libc::poll(&mut pfd, 1, 250) };
                 if ret <= 0 {
                     continue;
@@ -648,7 +652,7 @@ impl MotionBridge {
             let tx_client = Arc::clone(&client);
             let last_orient = Arc::new(std::sync::atomic::AtomicI32::new(0));
             let fusion = Arc::new(Mutex::new(FusionState::new()));
-            let last_sent: Arc<Mutex<Option<([i32; 14], Instant)>>> = Arc::new(Mutex::new(None));
+            let last_sent: Arc<Mutex<Option<LastMotion>>> = Arc::new(Mutex::new(None));
             let mag_cal_cb = Arc::clone(&mag_cal);
             Some(Arc::new(move |m: &Motion| -> bool {
                 let now = Instant::now();

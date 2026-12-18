@@ -183,7 +183,10 @@ struct AgmApi {
     hap_lock: Mutex<()>,
 }
 
+// SAFETY: the fields are process-wide dlopen handles, function pointers and locks. The session calls take the
+// ctl, rx, tx or hap lock, so the value may move to another thread.
 unsafe impl Send for AgmApi {}
+// SAFETY: as for Send: shared use goes through the same locks.
 unsafe impl Sync for AgmApi {}
 
 /// Raises the audio thread to nice -16. OneiOS helpers never run realtime threads, because the way back to
@@ -216,6 +219,7 @@ unsafe fn load_sym<T>(lib: *mut c_void, name: &str) -> Result<T, String> {
 
 impl AgmApi {
     fn open() -> Result<Self, String> {
+        // SAFETY: dlopen and dlsym take NUL-terminated CStrings that live for the call, each load_sym type is the vendor's prototype of that symbol, and the handles are checked for null before use.
         unsafe {
             let p_agm = CString::new("/vendor/lib64/libagm.so").unwrap();
             let libagm = libc::dlopen(p_agm.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL);
@@ -350,11 +354,13 @@ impl AgmApi {
 
     fn query_tag_modules(&self, sid: u32, aif_id: u32) -> Vec<(u32, u32, u32)> {
         let mut sz: usize = 0;
+        // SAFETY: a size query: the null buffer asks libagm only for the size, written into the live local sz.
         let rc = unsafe { (self.agm_session_aif_get_tag_module_info)(sid, aif_id, std::ptr::null_mut(), &mut sz) };
-        if rc != 0 || sz < 4 || sz > 65536 {
+        if rc != 0 || !(4..=65536).contains(&sz) {
             return Vec::new();
         }
         let mut buf = vec![0u8; sz];
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         let rc = unsafe {
             (self.agm_session_aif_get_tag_module_info)(sid, aif_id, buf.as_mut_ptr() as *mut c_void, &mut sz)
         };
@@ -404,6 +410,7 @@ impl AgmApi {
                 pkt[off..off + 2].copy_from_slice(&((c + 1) as u16).to_le_bytes());
             }
         }
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         unsafe { (self.agm_session_aif_set_params)(sid, aif_id, pkt.as_mut_ptr() as *mut c_void, pkt.len()) }
     }
 
@@ -415,8 +422,10 @@ impl AgmApi {
         pkt[12..16].copy_from_slice(&0u32.to_le_bytes());
         pkt[16..18].copy_from_slice(&VOL_CTRL_UNITY_Q13.to_le_bytes());
         pkt[18..20].copy_from_slice(&0u16.to_le_bytes());
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         let rc_s = unsafe { (self.agm_session_set_params)(sid, pkt.as_mut_ptr() as *mut c_void, pkt.len()) };
         let rc_a =
+            // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
             unsafe { (self.agm_session_aif_set_params)(sid, aif_id, pkt.as_mut_ptr() as *mut c_void, pkt.len()) };
         (rc_s, rc_a)
     }
@@ -426,6 +435,7 @@ impl AgmApi {
         pkt[0..4].copy_from_slice(&miid.to_le_bytes());
         pkt[4..8].copy_from_slice(&PARAM_ID_VOL_CTRL_MUTE_CONFIG.to_le_bytes());
         pkt[8..12].copy_from_slice(&4u32.to_le_bytes());
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         unsafe { (self.agm_session_set_params)(sid, pkt.as_mut_ptr() as *mut c_void, pkt.len()) }
     }
 
@@ -435,6 +445,7 @@ impl AgmApi {
         pkt[4..8].copy_from_slice(&1u32.to_le_bytes());
         pkt[8..12].copy_from_slice(&TAG_KEY_SLOT_MASK.to_le_bytes());
         pkt[12..16].copy_from_slice(&slot_mask.to_le_bytes());
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         unsafe { (self.agm_set_params_with_tag)(sid, aif_id, pkt.as_mut_ptr() as *mut c_void) }
     }
 
@@ -443,6 +454,7 @@ impl AgmApi {
             return;
         }
         let cp = CString::new(path).unwrap();
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         let rc = unsafe { (self.audio_route_apply)(self.ar_handle, cp.as_ptr()) };
         if rc != 0 {
             eprintln!("[audio] audio_route_apply({path}) -> {rc}");
@@ -454,12 +466,14 @@ impl AgmApi {
             return;
         }
         let cp = CString::new(path).unwrap();
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         let _ = unsafe { (self.audio_route_reset)(self.ar_handle, cp.as_ptr()) };
     }
 }
 
 impl Drop for AgmApi {
     fn drop(&mut self) {
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         unsafe {
             if !self.ar_handle.is_null() {
                 (self.audio_route_free)(self.ar_handle);
@@ -515,7 +529,7 @@ fn read_header(sock: &mut UnixStream) -> io::Result<StreamHeader> {
         return Err(io::Error::new(io::ErrorKind::InvalidData, format!("bad audio header magic {magic:#x}")));
     }
     let dir = buf[4];
-    let channels = buf[5].max(1).min(8);
+    let channels = buf[5].clamp(1, 8);
     let bits = if buf[6] == 0 { 16 } else { buf[6] };
     let sample_rate = u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]).clamp(8000, 192000);
     let period_bytes = u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]).clamp(96, 65536);
@@ -550,7 +564,7 @@ impl JitterQueue {
         let avail = self.cap.saturating_sub(g.buf.len());
         if data.len() > avail {
             let need = data.len() - avail;
-            let drop_n = ((need + self.frame_size - 1) / self.frame_size) * self.frame_size;
+            let drop_n = need.div_ceil(self.frame_size) * self.frame_size;
             let actual = drop_n.min(g.buf.len());
             g.buf.drain(..actual);
             g.overruns += 1;
@@ -627,7 +641,7 @@ fn handle_playback(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, st
     // Qualcomm ADSP PCM_LL + MBDRC + SmartPA runs natively at 10 ms (480 frames = 1920 B @ 48kHz stereo S16).
     let ten_ms_bytes = ((hdr.sample_rate as usize) / 100) * frame_size;
     let agm_period =
-        if sock_period < ten_ms_bytes && ten_ms_bytes % sock_period == 0 { ten_ms_bytes } else { sock_period };
+        if sock_period < ten_ms_bytes && ten_ms_bytes.is_multiple_of(sock_period) { ten_ms_bytes } else { sock_period };
 
     // Decoupled socket reader -> 120 ms jitter queue so agm_session_write never stalls socket reads.
     let q = Arc::new(JitterQueue::new(agm_period * 12, frame_size));
@@ -670,6 +684,7 @@ fn handle_playback(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, st
             format: AGM_FORMAT_PCM_S24_LE,
             data_format: AGM_DATA_FORMAT_FIXED_POINT,
         };
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         let mut rc = unsafe { (agm.agm_aif_set_media_config)(spk_aif, &mut be_cfg) };
         if rc == 0 {
             let mut m = pack_meta(
@@ -677,11 +692,13 @@ fn handle_playback(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, st
                 &[(KV_SAMPLINGRATE, 48000), (KV_BITWIDTH, 24), (KV_GAIN, 0)],
                 true,
             );
+            // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
             rc = unsafe { (agm.agm_aif_set_metadata)(spk_aif, m.len() as u32, m.as_mut_ptr()) };
         }
         if rc == 0 {
             let mut m =
                 pack_meta(&[(KV_STREAMRX, KV_PCM_LL_PLAYBACK), (KV_INSTANCE, 1)], &[(KV_VOLUME, KV_LEVEL_15)], true);
+            // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
             rc = unsafe { (agm.agm_session_set_metadata)(RX_SESSION_ID, m.len() as u32, m.as_mut_ptr()) };
         }
         if rc == 0 {
@@ -690,9 +707,11 @@ fn handle_playback(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, st
                 &[],
                 false,
             );
+            // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
             rc = unsafe { (agm.agm_session_aif_set_metadata)(RX_SESSION_ID, spk_aif, m.len() as u32, m.as_mut_ptr()) };
         }
         if rc == 0 {
+            // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
             rc = unsafe { (agm.agm_session_aif_connect)(RX_SESSION_ID, spk_aif, true) };
         }
         let tags = if rc == 0 { agm.query_tag_modules(RX_SESSION_ID, spk_aif) } else { Vec::new() };
@@ -702,6 +721,7 @@ fn handle_playback(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, st
                     let _ = agm.set_mfc_output_fmt(RX_SESSION_ID, spk_aif, miid, 48000, 24, 2);
                 }
             }
+            // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
             rc = unsafe { (agm.agm_session_open)(RX_SESSION_ID, AGM_SESSION_DEFAULT, &mut hndl) };
         }
         if rc == 0 && hndl != 0 {
@@ -721,6 +741,7 @@ fn handle_playback(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, st
                 data_mode: AGM_DATA_BLOCKING,
                 sess_flags: 0,
             };
+            // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
             rc = unsafe { (agm.agm_session_set_config)(hndl, &mut sess_cfg, &mut st_media, &mut buf_cfg) };
             if rc == 0 {
                 for &(tag, _mid, _miid) in &tags {
@@ -728,9 +749,11 @@ fn handle_playback(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, st
                         let _ = agm.set_device_mux_slot_mask(RX_SESSION_ID, spk_aif, 3);
                     }
                 }
+                // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
                 rc = unsafe { (agm.agm_session_prepare)(hndl) };
             }
             if rc == 0 {
+                // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
                 rc = unsafe { (agm.agm_session_start)(hndl) };
             }
             if rc == 0 {
@@ -751,8 +774,10 @@ fn handle_playback(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, st
         eprintln!("[audio] speaker session open/start failed: rc={open_res} hdr={hdr:?}");
         let _ctl = agm.ctl_lock.lock().unwrap();
         if hndl != 0 {
+            // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
             let _ = unsafe { (agm.agm_session_close)(hndl) };
         }
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         let _ = unsafe { (agm.agm_session_aif_connect)(RX_SESSION_ID, spk_aif, false) };
         agm.reset_route("speaker");
         if let Some(h) = reader_handle {
@@ -779,7 +804,7 @@ fn handle_playback(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, st
                     underruns += 1;
                 } else {
                     let mut p_peak: i32 = 0;
-                    for ch in pcm.chunks_exact(2) {
+                    for ch in pcm.as_chunks::<2>().0 {
                         let a = (i16::from_le_bytes([ch[0], ch[1]]) as i32).abs();
                         if a > p_peak {
                             p_peak = a;
@@ -793,6 +818,7 @@ fn handle_playback(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, st
                     }
                 }
                 let mut cnt = agm_period;
+                // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
                 let rc = unsafe { (agm.agm_session_write)(hndl, pcm.as_mut_ptr() as *mut c_void, &mut cnt) };
                 if rc != 0 {
                     eprintln!("[audio] agm_session_write error {rc} after {periods} periods");
@@ -806,8 +832,11 @@ fn handle_playback(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, st
 
     {
         let _ctl = agm.ctl_lock.lock().unwrap();
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         let _ = unsafe { (agm.agm_session_stop)(hndl) };
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         let _ = unsafe { (agm.agm_session_close)(hndl) };
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         let _ = unsafe { (agm.agm_session_aif_connect)(RX_SESSION_ID, spk_aif, false) };
         agm.reset_route("speaker");
     }
@@ -833,7 +862,7 @@ fn handle_capture(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, sto
     let sock_period = hdr.period_bytes as usize;
     let ten_ms_bytes = ((hdr.sample_rate as usize) / 100) * frame_size;
     let agm_period =
-        if sock_period < ten_ms_bytes && ten_ms_bytes % sock_period == 0 { ten_ms_bytes } else { sock_period };
+        if sock_period < ten_ms_bytes && ten_ms_bytes.is_multiple_of(sock_period) { ten_ms_bytes } else { sock_period };
 
     let mut hndl: u64 = 0;
     let open_res = {
@@ -846,6 +875,7 @@ fn handle_capture(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, sto
             format: AGM_FORMAT_PCM_S16_LE,
             data_format: AGM_DATA_FORMAT_FIXED_POINT,
         };
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         let mut rc = unsafe { (agm.agm_aif_set_media_config)(mic_aif, &mut be_cfg) };
         if rc == 0 {
             let mut m = pack_meta(
@@ -853,17 +883,21 @@ fn handle_capture(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, sto
                 &[(KV_SAMPLINGRATE, 48000), (KV_BITWIDTH, 16), (KV_GAIN, 0)],
                 true,
             );
+            // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
             rc = unsafe { (agm.agm_aif_set_metadata)(mic_aif, m.len() as u32, m.as_mut_ptr()) };
         }
         if rc == 0 {
             let mut m = pack_meta(&[(KV_STREAMTX, KV_RAW_RECORD)], &[(KV_VOLUME, KV_LEVEL_15)], true);
+            // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
             rc = unsafe { (agm.agm_session_set_metadata)(TX_SESSION_ID, m.len() as u32, m.as_mut_ptr()) };
         }
         if rc == 0 {
+            // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
             rc = unsafe { (agm.agm_session_aif_connect)(TX_SESSION_ID, mic_aif, true) };
         }
         let tags = if rc == 0 { agm.query_tag_modules(TX_SESSION_ID, mic_aif) } else { Vec::new() };
         if rc == 0 {
+            // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
             rc = unsafe { (agm.agm_session_open)(TX_SESSION_ID, AGM_SESSION_DEFAULT, &mut hndl) };
         }
         if rc == 0 && hndl != 0 {
@@ -883,11 +917,14 @@ fn handle_capture(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, sto
                 data_mode: AGM_DATA_BLOCKING,
                 sess_flags: 0,
             };
+            // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
             rc = unsafe { (agm.agm_session_set_config)(hndl, &mut sess_cfg, &mut st_media, &mut buf_cfg) };
             if rc == 0 {
+                // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
                 rc = unsafe { (agm.agm_session_prepare)(hndl) };
             }
             if rc == 0 {
+                // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
                 rc = unsafe { (agm.agm_session_start)(hndl) };
             }
             if rc == 0 {
@@ -908,8 +945,10 @@ fn handle_capture(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, sto
         eprintln!("[audio] mic session open/start failed: rc={open_res} hdr={hdr:?}");
         let _ctl = agm.ctl_lock.lock().unwrap();
         if hndl != 0 {
+            // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
             let _ = unsafe { (agm.agm_session_close)(hndl) };
         }
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         let _ = unsafe { (agm.agm_session_aif_connect)(TX_SESSION_ID, mic_aif, false) };
         agm.reset_route("main-mic");
         return;
@@ -925,6 +964,7 @@ fn handle_capture(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, sto
     let mut peak_abs: i32 = 0;
     while !stop.load(Ordering::Relaxed) {
         let mut cnt = agm_period;
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         let rc = unsafe { (agm.agm_session_read)(hndl, pcm.as_mut_ptr() as *mut c_void, &mut cnt) };
         if rc != 0 {
             eprintln!("[audio] agm_session_read error {rc} after {periods} periods");
@@ -933,7 +973,7 @@ fn handle_capture(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, sto
         if cnt < agm_period {
             pcm[cnt..].fill(0);
         }
-        for ch in pcm.chunks_exact(2) {
+        for ch in pcm.as_chunks::<2>().0 {
             let a = (i16::from_le_bytes([ch[0], ch[1]]) as i32).abs();
             if a > peak_abs {
                 peak_abs = a;
@@ -947,8 +987,11 @@ fn handle_capture(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, sto
 
     {
         let _ctl = agm.ctl_lock.lock().unwrap();
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         let _ = unsafe { (agm.agm_session_stop)(hndl) };
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         let _ = unsafe { (agm.agm_session_close)(hndl) };
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         let _ = unsafe { (agm.agm_session_aif_connect)(TX_SESSION_ID, mic_aif, false) };
         agm.reset_route("main-mic");
     }
@@ -984,7 +1027,7 @@ fn handle_haptics(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, sto
                     Ok(()) => {
                         if in_ch == 1 && in_frame_size == 2 {
                             stereo.clear();
-                            for s in rbuf.chunks_exact(2) {
+                            for s in rbuf.as_chunks::<2>().0 {
                                 stereo.extend_from_slice(s);
                                 stereo.extend_from_slice(s);
                             }
@@ -1022,17 +1065,21 @@ fn handle_haptics(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, sto
             format: AGM_FORMAT_PCM_S16_LE,
             data_format: AGM_DATA_FORMAT_FIXED_POINT,
         };
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         let mut rc = unsafe { (agm.agm_aif_set_media_config)(hap_aif, &mut be_cfg) };
         if rc == 0 {
             let mut m =
                 pack_meta(&[(KV_DEVICERX, KV_HAPTICS_DEVICE)], &[(KV_SAMPLINGRATE, 48000), (KV_BITWIDTH, 16)], true);
+            // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
             rc = unsafe { (agm.agm_aif_set_metadata)(hap_aif, m.len() as u32, m.as_mut_ptr()) };
         }
         if rc == 0 {
             let mut m = pack_meta(&[(KV_STREAMRX, KV_HAPTICS_PLAYBACK)], &[(KV_VOLUME, KV_LEVEL_15)], true);
+            // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
             rc = unsafe { (agm.agm_session_set_metadata)(HAP_SESSION_ID, m.len() as u32, m.as_mut_ptr()) };
         }
         if rc == 0 {
+            // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
             rc = unsafe { (agm.agm_session_aif_connect)(HAP_SESSION_ID, hap_aif, true) };
         }
         let tags = if rc == 0 { agm.query_tag_modules(HAP_SESSION_ID, hap_aif) } else { Vec::new() };
@@ -1042,6 +1089,7 @@ fn handle_haptics(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, sto
                     let _ = agm.set_mfc_output_fmt(HAP_SESSION_ID, hap_aif, miid, 48000, 16, 2);
                 }
             }
+            // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
             rc = unsafe { (agm.agm_session_open)(HAP_SESSION_ID, AGM_SESSION_DEFAULT, &mut hndl) };
         }
         if rc == 0 && hndl != 0 {
@@ -1061,11 +1109,14 @@ fn handle_haptics(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, sto
                 data_mode: AGM_DATA_BLOCKING,
                 sess_flags: 0,
             };
+            // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
             rc = unsafe { (agm.agm_session_set_config)(hndl, &mut sess_cfg, &mut st_media, &mut buf_cfg) };
             if rc == 0 {
+                // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
                 rc = unsafe { (agm.agm_session_prepare)(hndl) };
             }
             if rc == 0 {
+                // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
                 rc = unsafe { (agm.agm_session_start)(hndl) };
             }
             if rc == 0 {
@@ -1084,8 +1135,10 @@ fn handle_haptics(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, sto
         eprintln!("[audio] haptics PCM session open/start failed: rc={open_res} hdr={hdr:?}");
         let _ctl = agm.ctl_lock.lock().unwrap();
         if hndl != 0 {
+            // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
             let _ = unsafe { (agm.agm_session_close)(hndl) };
         }
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         let _ = unsafe { (agm.agm_session_aif_connect)(HAP_SESSION_ID, hap_aif, false) };
         agm.reset_route("haptics-dev");
         if let Some(h) = reader_handle {
@@ -1112,7 +1165,7 @@ fn handle_haptics(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, sto
                     underruns += 1;
                 } else {
                     let mut p_peak: i32 = 0;
-                    for ch in pcm.chunks_exact(2) {
+                    for ch in pcm.as_chunks::<2>().0 {
                         let a = (i16::from_le_bytes([ch[0], ch[1]]) as i32).abs();
                         if a > p_peak {
                             p_peak = a;
@@ -1126,6 +1179,7 @@ fn handle_haptics(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, sto
                     }
                 }
                 let mut cnt = agm_period;
+                // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
                 let rc = unsafe { (agm.agm_session_write)(hndl, pcm.as_mut_ptr() as *mut c_void, &mut cnt) };
                 if rc != 0 {
                     eprintln!("[audio] haptics agm_session_write error {rc} after {periods} periods");
@@ -1139,8 +1193,11 @@ fn handle_haptics(agm: Arc<AgmApi>, mut sock: UnixStream, hdr: StreamHeader, sto
 
     {
         let _ctl = agm.ctl_lock.lock().unwrap();
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         let _ = unsafe { (agm.agm_session_stop)(hndl) };
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         let _ = unsafe { (agm.agm_session_close)(hndl) };
+        // SAFETY: the function pointer was resolved from the vendor library by AgmApi::open with the vendor's prototype, and each pointer argument refers to a live local or buffer of the length passed.
         let _ = unsafe { (agm.agm_session_aif_connect)(HAP_SESSION_ID, hap_aif, false) };
         agm.reset_route("haptics-dev");
     }

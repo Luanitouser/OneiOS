@@ -61,6 +61,7 @@ pub fn run(args: Vec<String>) -> i32 {
         }
     }
 
+    // SAFETY: on_signal only stores to an atomic, which is async-signal-safe; SIG_IGN takes no handler.
     unsafe {
         libc::signal(libc::SIGTERM, on_signal as *const () as usize);
         libc::signal(libc::SIGINT, on_signal as *const () as usize);
@@ -151,6 +152,7 @@ pub fn run(args: Vec<String>) -> i32 {
 
     while !STOP.load(Ordering::Relaxed) {
         let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+        // SAFETY: the pollfd memory is live and the count passed matches it.
         let pr = unsafe { libc::poll(&mut pfd, 1, 250) };
         if pr <= 0 {
             continue;
@@ -159,8 +161,10 @@ pub fn run(args: Vec<String>) -> i32 {
             continue;
         }
         loop {
+            // SAFETY: a plain C struct of integers and byte arrays, for which all zero bytes is a valid value.
             let mut sll: libc::sockaddr_ll = unsafe { mem::zeroed() };
             let mut slen = mem::size_of::<libc::sockaddr_ll>() as libc::socklen_t;
+            // SAFETY: the descriptor is open, the buffer, sll and slen are live, and their sizes are passed.
             let n = unsafe {
                 libc::recvfrom(
                     fd,

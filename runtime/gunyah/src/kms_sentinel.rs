@@ -430,7 +430,7 @@ pub fn run(args: Vec<String>) -> i32 {
         libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
     }
 
-    let lock_fd = match fs::OpenOptions::new().read(true).write(true).create(true).open(&lock) {
+    let lock_fd = match fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock) {
         Ok(f) => f,
         Err(e) => {
             eprintln!("[kms-sentinel] open {lock}: {e}");
