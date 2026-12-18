@@ -88,14 +88,16 @@ pub fn do_fcntl_lock(fd: c_int, cmd: c_int, arg: u64) -> Sys {
         _ => F_OFD_GETLK,
     };
     if cmd == 10 || cmd == 93 {
-        // struct flocktimeout: the flock, then a timespec. Linux has no timed lock wait:
-        // try, and try again every 5 ms until the time is up.
+        // struct flocktimeout: the flock, then a timespec. Linux has no timed lock wait: cap each sleep at
+        // 5 ms and count the real time since the first conflict (iDroid #2561).
         if !vm::range_in_guest(arg + dsz, size_of::<DTimespec>() as u64) {
             return Sys::fail(d::EFAULT_);
         }
         // SAFETY: checked above.
         let to: DTimespec = unsafe { gp::<DTimespec>(arg + dsz).read_unaligned() };
-        let mut left_ms = to.sec * 1000 + to.nsec / 1000000;
+        // Widen before scaling the guest's 64-bit seconds, and keep sub-millisecond timeouts.
+        let timeout_ns = i128::from(to.sec) * 1_000_000_000 + i128::from(to.nsec);
+        let mut start_ns: i128 = -1;
         lcmd = if cmd == 10 { F_SETLK64 } else { F_OFD_SETLK };
         loop {
             // SAFETY: fcntl with a live flock64.
@@ -106,12 +108,24 @@ pub fn do_fcntl_lock(fd: c_int, cmd: c_int, arg: u64) -> Sys {
             if e != libc::EAGAIN && e != libc::EACCES {
                 return Sys::fail(d::err(e));
             }
-            if left_ms <= 0 {
+            // SAFETY: timespec is plain data.
+            let mut now: libc::timespec = unsafe { core::mem::zeroed() };
+            // SAFETY: clock_gettime writes the live timespec.
+            unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut now) };
+            let ns = i128::from(now.tv_sec) * 1_000_000_000 + i128::from(now.tv_nsec);
+            if start_ns < 0 {
+                start_ns = ns;
+            }
+            let left = timeout_ns - (ns - start_ns);
+            if left <= 0 {
                 return Sys::fail(d::ETIMEDOUT_);
             }
-            // SAFETY: usleep has no precondition.
-            unsafe { libc::usleep(5000) };
-            left_ms -= 5;
+            const POLL_NS: i128 = 5_000_000;
+            let delay = libc::timespec { tv_sec: 0, tv_nsec: left.min(POLL_NS) as _ };
+            // SAFETY: nanosleep reads the live timespec and takes no remainder.
+            if unsafe { libc::nanosleep(&delay, core::ptr::null_mut()) } < 0 && errno() != libc::EINTR {
+                return Sys::fail(d::err(errno()));
+            }
         }
     }
     // SAFETY: fcntl with a live flock64.
