@@ -103,9 +103,8 @@ an unlocked SM8750 device or a custom-kernel SM8650 build where unsigned Gunyah 
    - `gunyah_kvcalloc` (SM8650 large-table allocation workaround),
    - `gh_unmovable` (unmovable Gunyah CMA/guest pages),
    - `udmabuf` (on GKI 6.1 kernels that do not build `CONFIG_UDMABUF=y` in; stock S24 Ultra already has `/dev/udmabuf`).
-   - **Licensing boundary:** these kernel modules are GPL-2.0 (see [references.md](references.md), `Droid-VM/gunyah_host_mod`)
-     and are **never** bundled in OneiOS's MIT runtime package. `oneios-tool package` explicitly refuses any `*.ko`
-     (including `*.ko.gz`, `*.ko.xz`, `*.ko.zst`) placed in a runtime staging directory.
+   - These kernel modules are GPL-2.0 (see [references.md](references.md), `Droid-VM/gunyah_host_mod`). For the
+     Galaxy S25, `oneios-tool build package --with-gunyah` puts them in the runtime package's `lib/gunyah`, beside crosvm.
 4. **2 MiB hugepage / CMA pool vs One UI way-back cost:**
    - Gunyah requires contiguous guest memory backed by 2 MiB hugepages / CMA (`gunyah-mem-mib`).
    - Reserving a large hugepage pool removes that RAM from Android's reclaimable pool while active. `gunyah-mem-mib=0`
@@ -312,10 +311,10 @@ KVM is a separate hypervisor and remains uncategorized in the current telemetry 
     (`bash scripts/image/test-vm-backend.sh` and `kernel/build-native-vm.sh --check`).
   - Switch catalog + `xnuhost` config parsing, validation, error messages, precedence, and unchanged `switches:` line
     (`cargo test -p oneios-switches -p xnuhost --lib`).
-  - `oneios-package` manifest emission with/without `bin/oneios-gunyah` and `.ko` kernel-module refusal
+  - `oneios-package` manifest emission with/without `bin/oneios-gunyah`, and `.ko` host modules packed
     (`cargo test -p oneios-package`).
-  - `oneios-tool build package --with-gunyah` staging, `gunyah_runner` manifest field, default-absent manifest check, and `.ko`
-    refusal (`runtime/package/test.sh`).
+  - `oneios-tool build package --with-gunyah` staging, `gunyah_runner` manifest field, default-absent manifest check, and
+    `lib/gunyah` (crosvm and the host modules) (`runtime/package/test.sh`).
   - Static repository invariants (`.github/scripts/check-tracked-files.sh && .github/scripts/check-invariants.sh`).
 
 ---
