@@ -36,6 +36,11 @@
 
 ## Unreleased native runtime
 
+- **GPU maps on the Fold5.** A BO's GPU map now tries again when KGSL answers `ENOMEM` for a range it
+  still holds, as it did for `EEXIST`, with the flush of every context and four short waits
+  ([gpu.md](gpu.md)). This is for the Fold5 report of issue 389 (backboardd ends after GPU page faults
+  and "has no GPU memory"). Host-tested only.
+
 - **Takeover on every phone.** The host table no longer refuses `session-mode=takeover` (and so iKernel) on a
   phone. `xnuhost --host-info` prints `takeover=untested` for a phone where it was not tested, the switch and
   the session log a warning, and the switch still refuses the `takeover=no` of a runtime up to 0.1.94. The
