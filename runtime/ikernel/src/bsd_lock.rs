@@ -59,13 +59,22 @@ pub fn do_fcntl_lock(fd: c_int, cmd: c_int, arg: u64) -> Sys {
     let mut df: DFlock = unsafe { gp::<DFlock>(arg).read_unaligned() };
     // SAFETY: flock64 is plain data.
     let mut lf: libc::flock64 = unsafe { core::mem::zeroed() };
-    lf.l_type = (if df.type_ == 1 {
-        libc::F_RDLCK
-    } else if df.type_ == 3 {
-        libc::F_WRLCK
-    } else {
-        libc::F_UNLCK
-    }) as _;
+    // An unknown type must never become an unlock. XNU also accepts F_UNLCK in a query, where only a
+    // conflicting writer is reported (iDroid #2731).
+    lf.l_type = match df.type_ {
+        1 => libc::F_RDLCK,
+        2 if cmd == 7 || cmd == 92 => libc::F_RDLCK,
+        2 => libc::F_UNLCK,
+        3 => libc::F_WRLCK,
+        _ => {
+            // A bad descriptor answers EBADF ahead of the type check.
+            // SAFETY: F_GETFD takes no argument.
+            if unsafe { libc::fcntl(fd, libc::F_GETFD) } < 0 {
+                return Sys::fail(d::err(errno()));
+            }
+            return Sys::fail(d::EINVAL_);
+        }
+    } as _;
     lf.l_whence = df.whence as _;
     lf.l_start = df.start;
     lf.l_len = df.len;
