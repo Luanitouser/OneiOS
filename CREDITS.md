@@ -113,3 +113,17 @@ also motivated the optional render-pass blur test. The OneiOS changes are indepe
 implementations. Separately, [suiyuan (FollowVocal)’s compressed texture fix in iDroid #374](https://github.com/tiann/iDroid/pull/374)
 informed the Metal RT patch that accepts a harmless render-target hint for sampled compressed textures
 without allowing them to become actual color attachments.
+
+## The Galaxy S25 Gunyah stack (`gunyah/`, `kernel/native-vm/gunyah/`), by Cris
+
+[Cris (crisazas)](https://github.com/crisazas) booted iOS 27 in native EL1 on Qualcomm's Gunyah on a locked-bootloader
+Galaxy S25 (SM-S931B). The work is on the `ios` branch of [crisazas/OneOS](https://github.com/crisazas/OneOS/tree/ios)
+(commit `f7d1d9a7`), in its `ios/` folder, under the Apache License 2.0.
+
+| What | Here | Changes |
+|---|---|---|
+| the patches to OneiOS, ArmCpu and UniXNU-droidvm | `kernel/native-vm/gunyah/` | none (byte for byte) |
+| the host stack: launcher and switch scripts, crosvm patches and build, the direct-KMS display, Wi-Fi and hardware bridges, the KernelSU boot module, the EFI disk, edk2 and host-module patches, pinned versions, Docker builder | `gunyah/` (with its `LICENSE`, `README.md` and `CREDITS.md`) | paths `ios/` became `gunyah/`; the OneiOS patches are read from `kernel/native-vm/gunyah/`; the S25 Ultra panel size and the default-engine note from our OneOS PR |
+
+The upstream projects that Cris builds on keep their own licences; `gunyah/CREDITS.md` lists them. The OneOS app only
+offers the engine and calls this repository's switch with `engine=gunyah`.

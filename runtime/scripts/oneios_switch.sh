@@ -697,9 +697,9 @@ engine_pick() {
     fi
     [ "$ENGINE" != gunyah ] || gunyah_pick
 }
-# engine=gunyah: iOS 27 in native EL1 on Gunyah, from the Galaxy S25 stack by Cris (crisazas/OneOS branch ios; OneOS
-# ios/; docs/gunyah.md section 5). The switch does not start xnuhost for it: after the preflight it hands the session
-# to OneOS ios/'s own launcher (run-kms.sh, staged by ios/scripts/install-ksu-module.sh, started as the KernelSU
+# engine=gunyah: iOS 27 in native EL1 on Gunyah, from the Galaxy S25 stack by Cris (crisazas/OneOS branch ios, now
+# gunyah/ of this repository; docs/gunyah.md section 5). The switch does not start xnuhost for it: after the preflight it hands the session
+# to the stack's own launcher (run-kms.sh, staged by gunyah/scripts/install-ksu-module.sh, started as the KernelSU
 # module's action button starts it). That session stops One UI, runs crosvm on /dev/gunyah and returns to One UI itself.
 # Tested only on the Galaxy S25 (SM-S931B), where the app picks it by default; any other phone is told so.
 GUNYAH_STAGE="$T/data/local/tmp/oneos-ios"
@@ -707,7 +707,7 @@ gunyah_pick() {
     [ -e "$T/dev/gunyah" ] ||
         refuse "engine=gunyah (from $ENGINE_FROM): this phone has no /dev/gunyah (Gunyah is tested only on the Galaxy S25, SM-S931B)"
     [ -f "$GUNYAH_STAGE/run-kms.sh" ] && [ -x "$GUNYAH_STAGE/run-kms.sh" ] && [ -f "$GUNYAH_STAGE/crosvm" ] && [ -x "$GUNYAH_STAGE/crosvm" ] ||
-        refuse "engine=gunyah (from $ENGINE_FROM): the Gunyah session is not staged (no $GUNYAH_STAGE/run-kms.sh or crosvm): install it with OneOS ios/scripts/install-ksu-module.sh"
+        refuse "engine=gunyah (from $ENGINE_FROM): the Gunyah session is not staged (no $GUNYAH_STAGE/run-kms.sh or crosvm): install it with gunyah/scripts/install-ksu-module.sh of OneiOS"
     case "$(getprop ro.product.model 2>/dev/null)" in
         SM-S931*) echo "Engine: gunyah (from $ENGINE_FROM): the Galaxy S25, the phone it was tested on" ;;
         *)
@@ -2480,7 +2480,7 @@ fi
 # the app dies, and a switch killed half way leaves One UI stopped.
 echo $$ > /sys/fs/cgroup/cgroup.procs 2>/dev/null
 if [ "$ENGINE" = gunyah ]; then
-    # engine=gunyah (gunyah_pick above): OneOS ios/'s launcher owns the session and the return to One UI.
+    # engine=gunyah (gunyah_pick above): the gunyah/ launcher owns the session and the return to One UI.
     export PATH="/data/adb/ksu/bin:/system/bin:/vendor/bin:/sbin:$PATH"
     mkdir -p "$GUNYAH_STAGE/logs"
     echo "Gunyah: starting $GUNYAH_STAGE/run-kms.sh (log $GUNYAH_STAGE/logs/kms-session.log); it stops One UI, runs crosvm on /dev/gunyah and returns to One UI itself"

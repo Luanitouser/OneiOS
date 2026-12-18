@@ -154,12 +154,12 @@ on every change to the overlay, the native-VM build, the Gunyah crate or the swi
 
 **Gunyah is the default engine only on the Galaxy S25 (`SM-S931*`).** On every other phone the app offers it as an
 option marked "not tested on this phone" (OneOS: Settings, engine Gunyah). The S25 Ultra's 1440x3120 panel needs the
-split SDE plane mode and a 1440x3120 simple framebuffer; OneOS `ios/` picks both from `ro.product.model`. It is not
+split SDE plane mode and a 1440x3120 simple framebuffer; `gunyah/` picks both from `ro.product.model`. It is not
 tested on an S25 Ultra. `GUNYAH_OVERLAY=0` builds the plain native tree for `/dev/kvm`.
 
 The switch takes `engine=gunyah` (from the app, or `engine=gunyah` in `xnuhost.conf`). It does not start xnuhost: after
-its preflight it starts the Gunyah session of OneOS `ios/` (`/data/local/tmp/oneos-ios/run-kms.sh`, staged by
-`ios/scripts/install-ksu-module.sh`), the same way as the KernelSU module's action button. That session stops One UI,
+its preflight it starts the Gunyah session of [`gunyah/`](../gunyah/README.md) (`/data/local/tmp/oneos-ios/run-kms.sh`, staged by
+`gunyah/scripts/install-ksu-module.sh`), the same way as the KernelSU module's action button. That session stops One UI,
 runs crosvm on `/dev/gunyah` and owns the return to One UI. The switch refuses `engine=gunyah` when `/dev/gunyah`,
 `run-kms.sh` or `crosvm` is missing. xnuhost's `vm-backend` default stays `xnuhost`.
 

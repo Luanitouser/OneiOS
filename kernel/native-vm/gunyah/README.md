@@ -10,4 +10,7 @@ Cris made them for OneiOS `c801314e` and booted iOS 27 in native EL1 on a Galaxy
 apply to this tree as it is. `kernel/build-native-vm.sh` applies them in an isolated worktree (`GUNYAH_OVERLAY=1`, the
 default), so the hosted kernel never sees them. See [docs/gunyah.md](../../../docs/gunyah.md) section 5.
 
+The rest of Cris's stack (the launcher, crosvm, the bridges, the KernelSU module and their builds) is in
+[`gunyah/`](../../../gunyah/README.md) at the top of this repository. Its build reads these patches from here.
+
 Do not edit the patch files here. Take a new copy from Cris's branch instead, so that they stay the same as the ones Cris published.

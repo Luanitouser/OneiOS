@@ -1,6 +1,8 @@
 # The Galaxy S25 Gunyah stack (patches by Cris, kernel/native-vm/gunyah; docs/gunyah.md section 5).
 #   overlay: kernel/build-native-vm.sh --overlay-only: the pinned sources are fetched into a worktree, every patch of
 #            kernel/native-vm/gunyah applies there, and this checkout stays unchanged. No compile.
+#   stack:   the S25 Gunyah host stack by Cris (gunyah/): bash -n and shellcheck -S error on its scripts, its Python
+#            compiles, and every patch folder that its build scripts read exists.
 #   engine:  the switch's engine=gunyah preflight against a fake phone, shellcheck of the scripts, and the Gunyah
 #            backend crate's tests (oneios-gunyah).
 # No phone and no Apple files. The kernel compile and a phone boot stay manual (docs/gunyah.md).
@@ -10,6 +12,7 @@ on:
   pull_request:
     paths:
       - "kernel/native-vm/**"
+      - "gunyah/**"
       - "kernel/build-native-vm.sh"
       - "kernel/pins.sh"
       - "kernel/fetch.sh"
@@ -24,6 +27,7 @@ on:
     branches: [main]
     paths:
       - "kernel/native-vm/**"
+      - "gunyah/**"
       - "kernel/build-native-vm.sh"
       - "kernel/pins.sh"
       - "kernel/fetch.sh"
@@ -70,6 +74,28 @@ jobs:
           name: gunyah-overlay-log
           path: ${{ runner.temp }}/overlay.log
           if-no-files-found: ignore
+  stack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Restore executable bits
+        run: git grep -zIl -e '^#!' | xargs -0 -r chmod +x
+      - name: Shell checks of gunyah/
+        run: |
+          set -euo pipefail
+          git ls-files -z 'gunyah/*.sh' | xargs -0 -n1 bash -n
+          git ls-files -z 'gunyah/*.sh' | xargs -0 shellcheck -S error
+      - name: Python of gunyah/ compiles
+        run: git ls-files -z 'gunyah/*.py' | xargs -0 -n1 python3 -m py_compile
+      - name: The patch folders that the build scripts read exist
+        run: |
+          set -euo pipefail
+          for d in kernel/native-vm/gunyah/oneios kernel/native-vm/gunyah/armcpu kernel/native-vm/gunyah/unixnu-droidvm \
+                   gunyah/patches/darwinboot gunyah/patches/edk2 gunyah/patches/host-mods; do
+            ls "$d"/*.patch >/dev/null || { echo "missing patches in $d"; exit 1; }
+          done
+          if git grep -nE 'REPO(_ROOT)?\}"?/ios/|(bash|python3) /repo/ios/' -- gunyah; then echo "a path still points at ios/"; exit 1; fi
   engine:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

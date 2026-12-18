@@ -166,6 +166,8 @@ prepare_gunyah_tree() {
     echo "build-native-vm: gunyah overlay: applying ${p#"$ROOT"/}"
     patch -d "$tree" -tNp1 --no-backup-if-mismatch -s < "$p" || die "${p#"$ROOT"/} does not apply to $(git -C "$ROOT" rev-parse --short HEAD)"
   done
+  # Cris's 0006 calls his storage generator at /repo/ios/scripts (his Docker mount of OneOS). It is gunyah/scripts here.
+  sed -i "s#/repo/ios/scripts/#$tree/gunyah/scripts/#g" "$tree/kernel/device/board.toml"
   EXTERNAL_DIR=$tree/external "$tree/kernel/fetch.sh"
   for p in $(gunyah_patches unixnu-droidvm '*.patch'); do
     echo "build-native-vm: gunyah overlay: applying ${p#"$ROOT"/} to external/UniXNU-droidvm"

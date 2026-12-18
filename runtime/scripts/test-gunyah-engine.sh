@@ -1,6 +1,6 @@
 #!/bin/sh
 # engine=gunyah in the switch's preflight, against a fake phone (no root, no phone, nothing started): the engine word is
-# taken, /dev/gunyah and OneOS ios/'s staged launcher are required, the Galaxy S25 (SM-S931B) is the tested phone and
+# taken, /dev/gunyah and gunyah/'s staged launcher are required, the Galaxy S25 (SM-S931B) is the tested phone and
 # every other phone is warned, and xnuhost's takeover checks are not asked. docs/gunyah.md section 5.
 set -eu
 
@@ -44,10 +44,10 @@ if OUTPUT=$(check gunyah); then fail 'no /dev/gunyah passed'; fi
 contains 'PREFLIGHT REFUSED: engine=gunyah (from the app): this phone has no /dev/gunyah'
 : > "$FIXTURE/dev/gunyah"
 
-# /dev/gunyah, but OneOS ios/ is not staged.
+# /dev/gunyah, but gunyah/ is not staged.
 if OUTPUT=$(check gunyah); then fail 'missing run-kms.sh passed'; fi
 contains 'the Gunyah session is not staged'
-contains 'ios/scripts/install-ksu-module.sh'
+contains 'gunyah/scripts/install-ksu-module.sh'
 printf '#!/bin/sh\n' > "$FIXTURE/data/local/tmp/oneos-ios/run-kms.sh"
 chmod 700 "$FIXTURE/data/local/tmp/oneos-ios/run-kms.sh"
 if OUTPUT=$(check gunyah); then fail 'missing crosvm passed'; fi
