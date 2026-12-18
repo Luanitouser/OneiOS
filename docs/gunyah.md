@@ -135,25 +135,33 @@ scripts/bg.sh kernel-native-vm kernel/build-native-vm.sh
 # -> linked as out/kernel-native-vm/current
 ```
 
-#### Galaxy S25 Ultra Gunyah default (patches by Cris)
+#### Galaxy S25 Gunyah default (patches by Cris)
 
-By default (`GUNYAH_OVERLAY=1`) the script builds for **iOS 27 on Gunyah on the Galaxy S25 Ultra** (`SM-S938`, `pa3q`).
-It applies the Galaxy S25 patches by [Cris](https://github.com/crisazas) from `kernel/native-vm/gunyah/`, copied
-verbatim from the `ios` branch of `crisazas/OneOS` (Apache-2.0; the upstream parts keep their own licenses, see
-`kernel/native-vm/gunyah/README.md`). The patches change files that the hosted kernel also uses, so the script applies
-them only in a git worktree under `$KERNEL_OUT/src`, never in this checkout. Commit first: uncommitted changes are not
-in the worktree.
+By default (`GUNYAH_OVERLAY=1`) the script builds for **iOS 27 on Gunyah on the Galaxy S25** (`SM-S931B`, `pa1q`), the
+phone where [Cris](https://github.com/crisazas) booted it. It applies the Galaxy S25 patches by Cris from
+`kernel/native-vm/gunyah/`, copied verbatim from the `ios` branch of `crisazas/OneOS` (Apache-2.0; the upstream parts
+keep their own licenses, see `kernel/native-vm/gunyah/README.md`). The patches change files that the hosted kernel
+also uses, so the script applies them only in a git worktree under `$KERNEL_OUT/src`, never in this checkout. Commit
+first: uncommitted changes are not in the worktree.
 
 - `oneios/0*.patch`: applied to the worktree (series, `board.toml`, defconfig, prelink pairs, drivers).
 - `oneios/oneos-gunyah-*.patch`: copied into `kernel/device/patches/xnu-12377/` of the worktree.
 - `armcpu/*.patch`: copied into `kernel/patches/armcpu/` of the worktree.
 - `unixnu-droidvm/*.patch`: applied to the worktree's `external/UniXNU-droidvm` after `kernel/fetch.sh`.
 
-Cris tested this stack on the base S25 (`SM-S931B`). **It is not tested on an S25 Ultra.** The Ultra's
-1440x3120 panel needs the split SDE plane mode and a 1440x3120 simple framebuffer; OneOS `ios/` picks both from
-`ro.product.model`. `GUNYAH_OVERLAY=0` builds the plain native tree for `/dev/kvm`. xnuhost's `vm-backend` default stays
-`xnuhost`: nothing in this repository starts `oneios-gunyah` from it yet, so OneOS `ios/` (KernelSU module
-`oneos-ios-boot`) starts the Gunyah VM.
+`kernel/build-native-vm.sh --overlay-only` prepares the worktree and stops. CI runs it (`.github/workflows/gunyah.yml`)
+on every change to the overlay, the native-VM build, the Gunyah crate or the switch.
+
+**Gunyah is the default engine only on the Galaxy S25 (`SM-S931*`).** On every other phone the app offers it as an
+option marked "not tested on this phone" (OneOS: Settings, engine Gunyah). The S25 Ultra's 1440x3120 panel needs the
+split SDE plane mode and a 1440x3120 simple framebuffer; OneOS `ios/` picks both from `ro.product.model`. It is not
+tested on an S25 Ultra. `GUNYAH_OVERLAY=0` builds the plain native tree for `/dev/kvm`.
+
+The switch takes `engine=gunyah` (from the app, or `engine=gunyah` in `xnuhost.conf`). It does not start xnuhost: after
+its preflight it starts the Gunyah session of OneOS `ios/` (`/data/local/tmp/oneos-ios/run-kms.sh`, staged by
+`ios/scripts/install-ksu-module.sh`), the same way as the KernelSU module's action button. That session stops One UI,
+runs crosvm on `/dev/gunyah` and owns the return to One UI. The switch refuses `engine=gunyah` when `/dev/gunyah`,
+`run-kms.sh` or `crosvm` is missing. xnuhost's `vm-backend` default stays `xnuhost`.
 
 Prelink the resulting `xnu.macho` into a native VM `kernel.kc` before building the image set (see [building.md](building.md)
 section 3 and [kernel/prelink/README.md](../kernel/prelink/README.md)).
