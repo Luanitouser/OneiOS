@@ -350,7 +350,7 @@ fn session_switches(text: &str) -> String {
                     "display-present" => matches!(value, "ahb" | "window"),
                     "display-post" => matches!(value, "serial" | "apart"),
                     "display-drm-gpu-blit"
-                    | "gpu-kgsl-ui-rb"
+                    | "display-strips"
                     | "gpu-frame-offload"
                     | "timer-coalesce"
                     | "frame-gap-probe"
@@ -359,6 +359,7 @@ fn session_switches(text: &str) -> String {
                     | "s25-case-cpu-cap" => {
                         matches!(value, "0" | "1")
                     }
+                    "gpu-kgsl-ui-rb" => matches!(value, "0" | "1" | "2"),
                     "gpu-level" => matches!(value, "deadline" | "hold" | "governor"),
                     "gpu-down" => matches!(value, "governor" | "bottom"),
                     "session-mode" => matches!(value, "hosted" | "takeover"),
@@ -478,13 +479,19 @@ fn build_inner(
         };
         let plain = bytes.len() as u64;
         let name = if o.redact { clean_member(&mut engine, &input.name, "member name")? } else { input.name.clone() };
-        let unreadable = bytes.contains(&0) || std::str::from_utf8(&bytes).is_err();
+        // A text log may carry stray NULs (a C string's padding printed as is, a tail the filesystem zero-filled
+        // after a crash). Drop them: the rest is still text, and the scanner then sees the bytes on both sides
+        // joined, never split. A log that is not UTF-8 even without its NULs stays binary.
+        let nuls = if o.redact { bytes.iter().filter(|&&b| b == 0).count() } else { 0 };
+        let bytes = if nuls > 0 { bytes.into_iter().filter(|&b| b != 0).collect() } else { bytes };
+        let unreadable = std::str::from_utf8(&bytes).is_err();
         let duplicate = bundle.files.iter().any(|(existing, _)| existing == &name);
         if o.redact && (unreadable || duplicate) {
             if tracker_cap.is_some() {
-                bail!("{name} cannot be safely redacted as a distinct UTF-8 log; nothing uploaded");
+                let why = if duplicate { "is selected twice" } else { "is not UTF-8 text" };
+                bail!("{name} {why}, so it cannot be safely redacted as a distinct UTF-8 log; nothing uploaded");
             }
-            bundle.reductions.push(format!("{name}: omitted (binary or duplicate member)"));
+            bundle.reductions.push(format!("{name}: omitted (not UTF-8, or a duplicate member)"));
             continue;
         }
         bundle.raw_bytes += plain;
@@ -499,6 +506,9 @@ fn build_inner(
                 format!("{name}: {} ({} line(s))\n", fmt_counts(&counts), lines)
             };
             manifest.push_str(&line);
+            if nuls > 0 {
+                manifest.push_str(&format!("{name}: {nuls} NUL byte(s) dropped\n"));
+            }
             if name == "xnuhost-session.log"
                 || name
                     .strip_prefix("xnuhost-")
@@ -976,12 +986,36 @@ mod tests {
     }
 
     #[test]
+    fn nul_padded_session_logs_upload_without_their_nuls() {
+        // xnuhost printed the SSC's padded sensor names ("STK33F11 Light\0"): 14 NULs in every session log made the
+        // tracker refuse the whole report.
+        let stage = Stage::new("nul-padded");
+        let input = stage.input("xnuhost");
+        std::fs::write(
+            &input.path,
+            b"[1.0] xnuhost I sensors: light 0: \"STK33F11 Light\0\" (Sensortek\0) 5..15 Hz: used\nimei 41111111\x0011111111\n",
+        )
+        .unwrap();
+        let options = Options { report: None, redact: true, max_bytes: DEFAULT_MAX_BYTES };
+        let mut zip = Vec::new();
+        let bundle = build_for_tracker(std::slice::from_ref(&input), &options, &mut zip).unwrap();
+        assert!(bundle.reductions.is_empty());
+        let files: BTreeMap<_, _> = unzip(&zip).into_iter().collect();
+        let log = std::str::from_utf8(&files["xnuhost-session.log"]).unwrap();
+        assert!(log.contains("\"STK33F11 Light\" (Sensortek) 5..15 Hz"), "{log}");
+        // a NUL never splits an identifier away from the scanner
+        assert!(log.contains("imei [imei:1]") && !log.contains("1111111"), "{log}");
+        let manifest = std::str::from_utf8(&files["redaction-manifest.txt"]).unwrap();
+        assert!(manifest.contains("xnuhost-session.log: 3 NUL byte(s) dropped"), "{manifest}");
+    }
+
+    #[test]
     fn tracker_rejects_unredactable_or_oversize_logs_instead_of_omitting() {
         let stage = Stage::new("lossless-refuse");
         let input = stage.input("switch");
         let options = Options { report: None, redact: true, max_bytes: DEFAULT_MAX_BYTES };
         build_for_tracker(std::slice::from_ref(&input), &options, &mut Vec::new()).unwrap();
-        std::fs::write(&input.path, b"binary\0log").unwrap();
+        std::fs::write(&input.path, b"binary\xff\xfelog").unwrap();
         let mut zip = Vec::new();
         assert!(build_for_tracker(std::slice::from_ref(&input), &options, &mut zip)
             .unwrap_err()
@@ -1014,7 +1048,7 @@ mod tests {
         assert_eq!(bundle.files.iter().filter(|(n, _)| tracker_priority(n) == 3).count(), 9);
         assert!(bundle.telemetry.is_none());
         let old = stage.input("logs/xnuhost-1794200000.log");
-        std::fs::write(&old.path, b"binary\0do not share").unwrap();
+        std::fs::write(&old.path, b"binary\xffdo not share").unwrap();
         let mut local = Vec::new();
         let bundle = build(&[old], &options, &mut local).unwrap();
         assert!(bundle.files.is_empty());
@@ -1035,12 +1069,12 @@ mod tests {
             "[   0.001] xnuhost I xnuhost: session ABI 2\n\
              [   0.002] xnuhost I versions: runtime 0.1.82 (git unknown)\n\
              [   0.003] xnuhost I switches: display-hz=120 display-resolution=native (docs/switches.md); all at their defaults\n\
-             [   0.004] xnuhost I performance switches: display=drm display-drm-gpu-blit=0 gpu-level=hold\n",
+             [   0.004] xnuhost I performance switches: display=drm display-drm-gpu-blit=0 gpu-level=hold display-strips=1 gpu-kgsl-ui-rb=2\n",
         ).unwrap();
         std::fs::write(
             &archive.path,
             "[   0.001] xnuhost I versions: runtime 0.1.58 (git unknown)\n\
-             [   0.002] xnuhost I switches: display-hz=90 identity-serial=secret gpu-level=not-a-real-policy (docs/switches.md); all at their defaults\n\
+             [   0.002] xnuhost I switches: display-hz=90 identity-serial=secret display-strips=3 gpu-kgsl-ui-rb=9 gpu-level=not-a-real-policy (docs/switches.md); all at their defaults\n\
              [   0.003] guest switches: display-hz=60 (docs/switches.md)\n",
         ).unwrap();
         std::fs::write(
@@ -1059,11 +1093,15 @@ mod tests {
         let section = summary.split_once("== Recorded session settings").unwrap().1;
         assert!(section
             .contains("[xnuhost-session.log]\nruntime: 0.1.82\ndisplay=drm\ndisplay-drm-gpu-blit=0\ndisplay-hz=120"));
+        assert!(section.contains("display-strips=1\n"));
+        assert!(section.contains("gpu-kgsl-ui-rb=2\n"));
         assert!(section.contains("[xnuhost-1794000000.log]\nruntime: 0.1.58\ndisplay-hz=90\n"));
         assert!(
             section.contains("[xnuhost-1794100000.log]\nruntime: not recorded\nperformance switches: not recorded\n")
         );
-        for forbidden in ["display-hz=60", "identity-serial", "secret", "not-a-real-policy"] {
+        for forbidden in
+            ["display-hz=60", "identity-serial", "secret", "not-a-real-policy", "display-strips=3", "gpu-kgsl-ui-rb=9"]
+        {
             assert!(!section.contains(forbidden), "{forbidden}: {section}");
         }
     }

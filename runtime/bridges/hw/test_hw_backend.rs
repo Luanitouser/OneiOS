@@ -99,6 +99,8 @@ fn host_device() {
                     | "cpu-pin"
                     | "wifi-cell-if-no-wifi"
                     | "cell-iradio"
+                    | "ipsw-profile"
+                    | "touch-rim-mm"
             );
             assert!(device_key || key.starts_with("hw-backend"), "{c}");
         }
@@ -121,6 +123,10 @@ fn host_device() {
         let is_ultra = e.name == "galaxy-s26-ultra";
         assert_eq!(e.config.contains(&"s26-gpu-refresh-budget=1"), is_ultra, "{}", e.name);
         assert_eq!(e.config.contains(&"s26-gpu-blob-prep=1"), is_ultra, "{}", e.name);
+        if is_ultra {
+            assert!(e.config.contains(&"hw-backend-haptics=treble"), "{}", e.name);
+            assert!(e.config.contains(&"touch-rim-mm=5"), "{}", e.name);
+        }
     }
     // The home device (S24 Ultra): usage-based full GPU/CPU ramping + Boot11-proved fast-first / core_ctl pins.
     assert!(
@@ -169,8 +175,20 @@ fn host_device() {
     assert!(std::ptr::eq(host_find("GALAXY-S23").unwrap(), &t[11]) && host_find("pixel").is_none());
     assert_eq!(
         host_names(),
-        "galaxy-s24-ultra, galaxy-s25-ultra, galaxy-s25, galaxy-s25-plus, galaxy-s26-ultra, galaxy-s26, galaxy-s26-exynos, galaxy-a56, galaxy-a55, xiaomi-mi-a3, galaxy-flip6, galaxy-s23, galaxy-s22-plus, galaxy-a35"
+        "galaxy-s24-ultra, galaxy-s25-ultra, galaxy-s25, galaxy-s25-plus, galaxy-s26-ultra, galaxy-s26, galaxy-s26-exynos, galaxy-a56, galaxy-a55, xiaomi-mi-a3, galaxy-flip6, galaxy-s23, galaxy-s22-plus, galaxy-a35, galaxy-s23-plus, galaxy-s23-ultra, galaxy-flip5, galaxy-flip7, galaxy-fold5, galaxy-fold6, galaxy-fold7"
     );
+    for (model, dev, soc, want) in [
+        ("SM-S916B", "dm2q", "SM8550", "galaxy-s23-plus"),
+        ("SM-S918B", "dm3q", "SM8550", "galaxy-s23-ultra"),
+        ("SM-F731B", "b5q", "SM8550", "galaxy-flip5"),
+        ("SM-F766B", "b7r", "SM8750", "galaxy-flip7"),
+        ("SM-F946B", "q5q", "SM8550", "galaxy-fold5"),
+        ("SM-F956B", "q6q", "SM8650", "galaxy-fold6"),
+        ("SM-F966B", "q7q", "SM8750", "galaxy-fold7"),
+    ] {
+        let p = phone(&tmp, want, model, dev, "", soc, "QTI");
+        assert_eq!(detect(&p, &empty), (want, format!("matched by ro.product.model={model}")));
+    }
 
     // Each known phone by its model (the phone gates' properties).
     let p = phone(&tmp, "s24u", "SM-S928B", "e3q", "pineapple", "SM8650", "QTI");
@@ -224,10 +242,11 @@ fn host_device() {
         let (got, why) = detect(&p, &empty);
         assert!(got == want && (want == "unknown" || why.contains(model)), "{name}: {got} {why}");
     }
-    // The Galaxy A55: the A56's frame and fallback, 2D first (the Xclipse 530's 3D is untested), evdev haptics
-    // (sec_vibrator_inputff is a force-feedback device, so no treble haptics as on the A56).
+    // The Galaxy A55: the A56's frame and fallback, gpu=auto on the ram-heap RAM (the Xclipse 530 tries 3D and falls
+    // back to 2D), evdev haptics (sec_vibrator_inputff is a force-feedback device, so no treble haptics as on the A56).
     let a55 = host_find("galaxy-a55").unwrap();
-    assert!(a55.config.contains(&"gpu=2d") && a55.config.contains(&"panel-fallback=1080x2340@120"));
+    assert!(a55.config.contains(&"gpu=auto") && a55.config.contains(&"ram-heap=1"));
+    assert!(a55.config.contains(&"panel-fallback=1080x2340@120"));
     assert!(
         a55.config.contains(&"width=720") && a55.config.contains(&"height=1560") && a55.config.contains(&"scale=2")
     );
@@ -393,9 +412,14 @@ fn host_device() {
         line,
         "host: galaxy-s26-ultra, matched by ro.product.model=SM-S948B; read: ro.product.model=SM-S948B \
          ro.product.device=(none) ro.board.platform=(none) ro.soc.model=SM8850 ro.soc.manufacturer=QTI; defaults: \
-         ONEIOS_BRIGHT_MAX=2300, ONEIOS_AUDIO_PROBE_PREFILL=1, ONEIOS_CPU_FAST_FIRST=1, ONEIOS_CPU_PIN_CORE_CTL=1"
+         ONEIOS_BRIGHT_MAX=2300, ONEIOS_AUDIO_PROBE_PREFILL=1, ONEIOS_CPU_FAST_FIRST=1, ONEIOS_CPU_PIN_CORE_CTL=1, \
+         hw-backend-haptics=treble"
     );
-    assert!(hw.one[Bridge::Backlight as usize] == Backend::Treble && hw.all == Backend::Unset);
+    assert!(
+        hw.one[Bridge::Backlight as usize] == Backend::Treble
+            && hw.one[Bridge::Haptics as usize] == Backend::Treble
+            && hw.all == Backend::Unset
+    );
     for v in ["ONEIOS_BRIGHT_MAX", "ONEIOS_AUDIO_PROBE_PREFILL", "ONEIOS_CPU_FAST_FIRST", "ONEIOS_CPU_PIN_CORE_CTL"] {
         env::remove_var(v);
     }
@@ -409,6 +433,9 @@ fn host_device() {
     for v in ["ONEIOS_CPU_FAST_FIRST", "ONEIOS_CPU_PIN_CORE_CTL"] {
         env::remove_var(v);
     }
+    // The S26 Ultra's own hw default left haptics at treble in the shared settings; clear it so the unknown-phone
+    // fallback default is exercised, while keeping the caller's backlight override.
+    hw.one[Bridge::Haptics as usize] = Backend::Unset;
     env::set_var("ONEIOS_HOST_PROPS", phone(&tmp, "pixel", "Pixel 11 Pro", "frankel", "zuma", "Tensor G5", "Google"));
     let (e, line) = host_tool(&mut hw).unwrap();
     assert!(

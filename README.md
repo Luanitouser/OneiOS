@@ -1,16 +1,26 @@
 # OneiOS
 
+> [!WARNING]
+> **Known limitation: Apple ID sign-in and FairPlay do not work.**
+> Only basic App Store browsing while signed out works. Apple ID sign-in and verification, App Store downloads and purchases, and FairPlay-protected content are not supported.
+> **Please don't open issues for these known limitations.** Report unrelated bugs separately.
+
+[![Join the OneiOS Discord](https://img.shields.io/badge/Discord-Join%20community-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/wpWrNSDP7v)
+[![CI status on main](https://img.shields.io/github/actions/workflow/status/akshaynexus/OneiOS/release.yml?branch=main&event=push&label=CI&style=flat-square&logo=githubactions&logoColor=white)](https://github.com/akshaynexus/OneiOS/actions/workflows/release.yml?query=branch%3Amain+event%3Apush)
+[![Latest release](https://img.shields.io/github/v/release/akshaynexus/OneiOS?label=Release&style=flat-square&logo=github&color=007AFF)](https://github.com/akshaynexus/OneiOS/releases/latest)
+[![Total release downloads](https://img.shields.io/github/downloads/akshaynexus/OneiOS/total?label=Downloads&style=flat-square&color=0D9488)](https://github.com/akshaynexus/OneiOS/releases)
+[![GitHub stars](https://img.shields.io/github/stars/akshaynexus/OneiOS?label=Stars&style=flat-square&color=D97706)](https://github.com/akshaynexus/OneiOS/stargazers)
+[![Contributors](https://img.shields.io/github/contributors/akshaynexus/OneiOS?label=Contributors&style=flat-square&color=7957D5)](https://github.com/akshaynexus/OneiOS/graphs/contributors)
+
 Run **iOS 27** alongside One UI on a rooted **Samsung Galaxy S24 Ultra** (`SM-S928B`), OneiOS's primary test device. Other phones have different levels of support; check the [device list](#devices) for your exact model and iOS version. Nothing is flashed: the iOS image lives in a folder and Android's Linux kernel keeps running.
 The Galaxy A55 port is experimental; see the [A55 boot notes](docs/a55.md).
+The [experimental Galaxy profiles](docs/foldables.md) cover Z Fold5–7 (iPhone Duo, `iPhone19,4` / `24B91034`), Z Flip5 and Flip7, S23+ and S23 Ultra. These new profiles have not been booted.
 
-[![Latest Release](https://img.shields.io/github/v/release/akshaynexus/OneiOS?label=Download&style=flat-square&logo=github&color=brightgreen)](https://github.com/akshaynexus/OneiOS/releases/latest)
 ![Device](https://img.shields.io/badge/Primary-Galaxy%20S24%20Ultra%20%7C%20SM8650-555555?style=flat-square)
 ![iOS](https://img.shields.io/badge/iOS-27.2.1%20%2F%2027.0.1-007AFF?style=flat-square&logo=apple&logoColor=white)
 ![Runtime](https://img.shields.io/badge/Runtime-Rust%20%2B%20metal2vulkan--rt-DEA584?style=flat-square&logo=rust&logoColor=white)
 [![Tracker](https://img.shields.io/badge/Status-iOSOnAnd%20Tracker-2EA44F?style=flat-square)](https://hackios.appaiproxy.com/device/s24-ultra)
 [![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
-
-**Community:** [Official OneiOS Discord](https://discord.gg/wpWrNSDP7v)
 
 [What works](#what-works) · [Devices](#devices) · [Install and build](#install-and-build) · [Desktop GUI](#desktop-gui-optional) · [Known issues](#known-issues) · [Repository layout](#repository-layout) · [Credits](#credits) · [License](#license)
 
@@ -18,13 +28,18 @@ The Galaxy A55 port is experimental; see the [A55 boot notes](docs/a55.md).
 
 ## How it works
 
-Unlike Android guests in OneOS that run directly on the host Linux kernel, iOS userland requires Apple's XNU kernel. OneiOS runs a source-built **XNU 12377** as a userspace Linux process (`runtime/xnuhost`, written in Rust) on top of One UI's kernel:
+Unlike Android guests in OneOS that run directly on the host Linux kernel, iOS userland requires Darwin / XNU syscalls and Mach IPC. `runtime/xnuhost` (written in Rust) supports **two runtime engines** selectable via `engine=` in `xnuhost.conf`:
+
+1. **Hosted XNU (`engine=xnu`, default / stable):** Runs a source-built **XNU 12377** kernel as a userspace Linux process (`xnuhost`) with `virtio-mmio` devices. Slower due to full kernel emulation, but has the most mature hardware coverage across supported phones.
+2. **Native iKernel (`engine=ikernel`, Alpha — based on the iDroid runtime):** Runs iOS processes natively as Linux processes under `ikernel` (`runtime/ikernel`, with `runtime/ikernel-gpuhost` using Turnip / Vulkan + `reims-vgpu` + `metal2vulkan`) supervised and bridged by `xnuhost` and `onebridges`. Significantly faster with lower thermals and zero-copy KMS scanout; currently in Alpha / active development.
+
+Both engines share:
 
 - **Zero flashing:** The iOS image set stays in a directory alongside One UI; One UI's kernel and partitions remain untouched.
-- **Hardware bridges:** `xnuhost` exposes a `virtio-mmio` machine backed by `/dev/kgsl-3d0` (`drm2kgsl` + `metal2vulkan-rt` + Turnip), DRM/KMS 120 Hz takeover, evdev touch & S Pen, AAudio, Wi-Fi, Bluetooth, haptics, and HEVC hardware codecs.
+- **Hardware bridges (`onebridges` + Project Treble):** Shared host drivers for `/dev/kgsl-3d0` (Turnip + Metal acceleration), DRM/KMS 120 Hz VRR takeover, evdev touch & S Pen, AAudio, Wi-Fi, Bluetooth, Camera (`ICameraProvider` AIDL + NDK), GNSS (`IGnss` AIDL), Baseband (QRTR/QMUX), brightness/ALS, haptics, and HEVC hardware codecs.
 - **Safe return to One UI:** Hold **Volume Up + Volume Down** (with a `SIGKILL` backstop) to return in place to One UI. `xnuhost` never grabs side keys exclusively, never runs realtime threads, and never writes `/sys/power`.
 
-[Architecture](docs/architecture.md) · [Runtime switches & boot-args](docs/switches.md) · [GPU stack](docs/gpu.md) · [S24 Ultra Samsung-firmware facts (panel VRR, thermal ladder, camera inventory)](docs/s24u-firmware-mining.md) · [S Pen as Apple Pencil demo](https://www.reddit.com/r/hackios/comments/1y7j0oz/s_pen_emulated_as_apple_pencil_on_ios_27/)
+[Architecture](docs/architecture.md) · [Native iKernel runtime (Alpha)](docs/native-runtime.md) · [Runtime switches & boot-args](docs/switches.md) · [GPU stack](docs/gpu.md) · [S24 Ultra Samsung-firmware facts (panel VRR, thermal ladder, camera inventory)](docs/s24u-firmware-mining.md) · [S Pen as Apple Pencil demo](https://www.reddit.com/r/hackios/comments/1y7j0oz/s_pen_emulated_as_apple_pencil_on_ios_27/)
 
 ---
 
@@ -35,20 +50,26 @@ Status below is synced directly from the live [iOSOnAnd tracker](https://hackios
 <!-- tracker:s24-ultra:start -->
 <!-- Generated by scripts/tracker/sync-readme.sh from the iOSOnAnd tracker; edit the tracker, not this block. -->
 
-Live status of the Galaxy S24 Ultra on the [iOSOnAnd tracker](https://hackios.appaiproxy.com/device/s24-ultra): **in-progress**, iOS 27.2.1 (updated 2026-12-08) — 19 works, 7 in progress, 2 not working ([full per-area notes & sources](https://hackios.appaiproxy.com/device/s24-ultra)).
+Live status of the Galaxy S24 Ultra on the [iOSOnAnd tracker](https://hackios.appaiproxy.com/device/s24-ultra): **in-progress**, iOS 27.3 (updated 2026-12-08) — 21 works, 5 in progress, 2 not working ([full per-area notes & sources](https://hackios.appaiproxy.com/device/s24-ultra)).
 
 **Best result:** iOS 27.2.1 (24B156) & 27.0.1 (24A446) to Home Screen at 120 Hz on metal2vulkan-rt: S Pen, haptics, touch, keyboard, Wi-Fi, BT, AirDrop, AirPlay to TV, flashlight, auto-brightness, HEVC working; returns to One UI in place
 
 | Status | Details |
 |---|---|
-| **Works (19)** | Audio output, Auto-brightness, Battery reporting, Bluetooth, Boot to Home Screen, GPU compositing, Haptics, Interrupts / Mach RPC, Kernel memory opts, Keyboard input, Metal acceleration, OpenGL ES acceleration, Passcode, Return to One UI, SpringBoard stability, Thermals under load, Touch + buttons, Video encode (HEVC), Wi-Fi |
-| **In progress (7)** | Camera capture, Cellular modem, Mobile data, Personal Hotspot, Phone calls, SMS, Sensors (general) |
+| **Works (21)** | Audio output, Auto-brightness, Battery reporting, Bluetooth, Boot to Home Screen, Camera capture, GPU compositing, Haptics, Interrupts / Mach RPC, Kernel memory opts, Keyboard input, Metal acceleration, OpenGL ES acceleration, Passcode, Return to One UI, Sensors (general), SpringBoard stability, Thermals under load, Touch + buttons, Video encode (HEVC), Wi-Fi |
+| **In progress (5)** | Cellular modem, Mobile data, Personal Hotspot, Phone calls, SMS |
 | **Not working (2)** | Face ID, Wallet |
-| **GPU** | Adreno 750, Forwarded to Android's GPU (`virtio-gpu`); 90-120 fps; 0 open GPU issue(s) (3 tracked) |
+| **GPU** | Adreno 750, Forwarded to Android's GPU (`virtio-gpu`); 90-120 fps; 0 open GPU issue(s) (4 tracked) |
 | **Features** | AirDrop (works), AirPlay (works), Flashlight (works), S Pen (works), Video playback (in progress) |
 
 Updated with `scripts/tracker/sync-readme.sh --write`; the tracker is the source of truth ([docs/fork-backport.md](docs/fork-backport.md) Phase 4).
 <!-- tracker:s24-ultra:end -->
+
+On 2026-12-16, the S24 Ultra reached the Home Screen on **iOS 27.3 (24C69)**
+with native iKernel and returned to One UI. This was a [full firmware stage](docs/building.md#stage-a-native-273-upgrade)
+using a local copy of the previous Data volume. The [Settings update](docs/native-runtime.md#native-iphone-software-update)
+still stops at the installed-system check. [Modem health passed](docs/cellular.md#native-preboot-across-ios-27-updates)
+with both SIM slots reporting absent.
 
 On 2026-12-04, the S24 Ultra upgraded an existing 27.0.1 Data store to 27.2.1 in 479 seconds. A subsequent
 recovery boot re-registered the stock Safari, Camera, and App Store bundles from the staged system image.
@@ -65,20 +86,23 @@ Check the **model number and chipset**, not just the phone name. A device profil
 
 | Device | iOS | What to expect |
 |---|---|---|
-| [Galaxy S24 Ultra](docs/hardware.md) (`SM-S928B`, Snapdragon) | 27.0.1, 27.2.1 | **Primary test device.** Home Screen, GPU acceleration, and return to One UI tested. |
+| [Galaxy S24 Ultra](docs/hardware.md) (`SM-S928B`, Snapdragon) | 27.0.1, 27.2.1, 27.3 (native) | **Primary test device.** Home Screen, GPU acceleration, and return to One UI tested. |
 | [Galaxy S25 Ultra](docs/s25.md) (`SM-S938B`, `SM-S938U`) | 27.0.1, 27.2.1 | Community reports confirm Home Screen and return to One UI on those variants. |
 | [Galaxy S26 Snapdragon](docs/s26.md) (`SM-S942U1`, `SC-51G`) | 27.0.1, 27.2.1 | Home Screen on `SM-S942U1` with 27.2.1; Home Screen and return to One UI reported on `SC-51G` with 27.0.1. These results don't cover Exynos. |
 | [Galaxy S25](docs/s25.md) (`SM-S931B`) | 27.0.1 | Experimental. Fork boot reported; stability on current main is unverified. |
 | [Galaxy S25+](docs/s25.md) (`SM-S936B`) | 27.2.1 | Experimental. On-device sessions are documented; heat and graphics have been reported as problems. |
 | [Galaxy S26 Ultra](docs/s26.md) (`SM-S948B`) | 27 | Experimental. A fork reached the first frame with 3D acceleration; return to One UI is unverified. |
 | [Galaxy A56](docs/a56.md) (`SM-A566E`, Exynos 1580) | 16.5 | Experimental. Reached past the Lock Screen with touch on v0.1.24; stability is still limited. |
-| [Galaxy A55](docs/a55.md) (`SM-A556E`, Exynos 1480) | 16.5 | Experimental. A fork reached SpringBoard. The merged build defaults to 2D and still needs an on-device retest. |
+| [Galaxy A55](docs/a55.md) (`SM-A556E`, Exynos 1480) | 16.5 | Experimental. A fork reached SpringBoard. The merged build tries Xclipse 3D by default (`gpu=auto`) and falls back to 2D; it still needs an on-device retest. |
 | [Galaxy A35](docs/a35.md) (`SM-A356B`, Exynos 1380) | 16.5 | Experimental hosted-only 2D. A fork reached the lock screen; touch and return to One UI remain unverified. |
 | [Xiaomi Mi A3](docs/laurel-sprout.md) (`laurel_sprout`) | 27.0.1, 27.2.1 | Experimental standalone Treble port. First frames on both versions; Metal acceleration verified on 27.2.1. Lock Screen and a responsive UI remain unverified. |
 | [Galaxy S26 Exynos](profiles/host-galaxy-s26-exynos-s5e9965.toml) (`m1s`, Exynos 2600) | 27 target | Profile only. Defaults to 2D; no hardware boot confirmed. |
-| [Galaxy S23](docs/s23.md) (`SM-S911B`) | 27 target | Profile only. No hardware boot confirmed. This is the base S23, not the S23+ or Ultra. |
+| [Galaxy S23](docs/s23.md) (`SM-S911B`) | 27 target | Profile only (`SM-S911`, SM8550 / Adreno 740). No hardware boot confirmed; Metal acceleration via Turnip/KGSL targeted. |
+| Galaxy S23+ / S23 Ultra (`SM-S916*`, `SM-S918*`, SM8550) | 27 target | Experimental profile only (Adreno 740, `hw-backend-haptics=treble`). No hardware boot confirmed. |
 | [Galaxy S22+ (Snapdragon)](docs/s22.md) (`SM-S906*` / `g0q` / `SM8450`) | 27 target | Experimental hosted-only profile. No hardware boot confirmed; Exynos not covered. |
 | [Galaxy Z Flip6](docs/flip6.md) (`SM-F741B`) | 27 target | Profile only. Main screen targeted; no confirmed boot or cover-screen support. |
+| Galaxy Z Flip5 / Flip7 (`SM-F731*`, `SM-F766*`) | 27 target | Experimental profile only (main screen targeted; cover-screen / foldable iPhone Duo IPSW support planned). |
+| Galaxy Z Fold5 / Fold6 / Fold7 (`SM-F946*`, `SM-F956*`, `SM-F966*`) | 27 target | Experimental profile only (inner unfolded panel targeted; dual-display / future foldable iPhone Duo IPSW support planned). |
 
 <details>
 <summary>Detailed tracker results and port credits</summary>
@@ -88,7 +112,7 @@ Check the **model number and chipset**, not just the phone name. A device profil
 
 | | Device | OneiOS support | Tracker status | Best result |
 |---|---|---|---|---|
-| ![Galaxy S24 Ultra](docs/images/s24-ultra.jpg) | Galaxy S24 Ultra (SM-S928, SM8650) — **this repo** · [docs/hardware.md](docs/hardware.md) · [tracker](https://hackios.appaiproxy.com/device/s24-ultra) | primary | in-progress, iOS 27.2.1 (updated 2026-12-08) | iOS 27.2.1 (24B156) & 27.0.1 (24A446) to Home Screen at 120 Hz on metal2vulkan-rt: S Pen, haptics, touch, keyboard, Wi-Fi, BT, AirDrop, AirPlay to TV, flashlight, auto-brightness, HEVC working; returns to One UI in place |
+| ![Galaxy S24 Ultra](docs/images/s24-ultra.jpg) | Galaxy S24 Ultra (SM-S928, SM8650) — **this repo** · [docs/hardware.md](docs/hardware.md) · [tracker](https://hackios.appaiproxy.com/device/s24-ultra) | primary | in-progress, iOS 27.3 (updated 2026-12-08) | iOS 27.2.1 (24B156) & 27.0.1 (24A446) to Home Screen at 120 Hz on metal2vulkan-rt: S Pen, haptics, touch, keyboard, Wi-Fi, BT, AirDrop, AirPlay to TV, flashlight, auto-brightness, HEVC working; returns to One UI in place |
 | ![Galaxy S25 Ultra](docs/images/s25-ultra.jpg) | Galaxy S25 Ultra (SM-S938, SM8750) — [YumikoHayamato/OneiOS](https://github.com/YumikoHayamato/OneiOS), [denis0001-dev/OneiOS-S25-Ultra](https://github.com/denis0001-dev/OneiOS-S25-Ultra), [xaxaapple/s25ver](https://github.com/xaxaapple/s25ver) · [docs/s25.md](docs/s25.md) · [tracker](https://hackios.appaiproxy.com/device/s25-ultra) | merged | in-progress, iOS 27.2.1 (updated 2026-12-08) | iOS 27.2.1 (24B156) & 27.0.1 (24A446) to Home Screen on SM-S938B & SM-S938U (v0.1.65-v0.1.67, hosted 0130, 0 crashes): apps, Wi-Fi, BT, touch, @3x scaling + Display resolution/Hz switches, in-place return to One UI |
 |  | Galaxy S25+ (SM-S936, SM8750) — [Clysmic590/OneIOS-s25plus](https://github.com/Clysmic590/OneIOS-s25plus) · [docs/s25.md](docs/s25.md) · [tracker](https://hackios.appaiproxy.com/device/s25-plus) | merged | unknown, iOS 27 (updated 2026-11-29) | Host profile galaxy-s25-plus (1440x3120@120, SM8750) and S25+ runtime/fence fixes merged in OneiOS main (PR #94, host-tested; fork-claimed boots on Clysmic590/OneIOS-s25plus) |
 |  | Galaxy S25 (SM-S931, SM8750) — [NoNameBuilder/OneiOS](https://github.com/NoNameBuilder/OneiOS), [xaxaapple/s25ver](https://github.com/xaxaapple/s25ver) · [docs/s25.md](docs/s25.md) · [tracker](https://hackios.appaiproxy.com/device/s25) | merged | in-progress, iOS 27 (updated 2026-11-22) | Source-level port (NoNameBuilder/OneiOS), no on-device run; panel-fallback=1080x2340@120 by detection |
@@ -156,12 +180,14 @@ Full documentation and keyboard shortcuts: [tools/oneios-gui/README.md](tools/on
 
 | Area | Current status | Details |
 |---|---|---|
-| **Camera preview** | Camera app opens to a black preview; capture bridge & Metal heap work still in progress | [docs/hardware.md](docs/hardware.md) §7 |
-| **App Store / Apple ID** | FairPlay bridge active & App Store launches; compat shims + activation guard in [PR #140](https://github.com/akshaynexus/OneiOS/pull/140) pending phone test | [docs/userland.md](docs/userland.md) |
+| **Camera** | Working for still photos on the S24 Ultra, iOS 27.3. All four rear cameras and the front saved JPEGs. Apple RAW development was verified on wide and ultrawide. | [Phone evidence](docs/port-handoff/rear-hal.md) and [remaining checks](docs/camera-todo.md) |
+| **App Store, Apple ID, and FairPlay** | Only basic App Store browsing while signed out works. Apple ID (Apple Account) sign-in and verification do not work yet. FairPlay is not fully working; App Store downloads, purchases, and protected content are not supported. | [docs/userland.md](docs/userland.md) |
 | **Audio & Safari video** | Speaker, volume keys, and HEVC encode work; slight audio crackles and Safari YouTube preroll stalls still being tuned | [docs/hardware.md](docs/hardware.md) §6 |
 | **Motion sensors** | Auto-brightness & flashlight work; general motion sensors bridge is still WIP | [docs/hardware.md](docs/hardware.md) §7 |
 | **Galaxy A56 GPU (`AMFI`)** | Boots iOS 16.5 to Lock Screen/SpringBoard; `OneiOSRadeonGL` `AMFI ns25/0xdd` fix tracked in [#98](https://github.com/akshaynexus/OneiOS/issues/98) | [docs/a56.md](docs/a56.md) |
 | **Out of scope** | Face ID, Apple Wallet / Apple Pay, and native cellular calls/SMS are not planned | — |
+
+Apple ID sign-in and verification, App Store downloads and purchases, and FairPlay failures are known limitations. Please do not open issues for them. If you encounter a separate bug, report it on its own without the known Apple ID, App Store, or FairPlay symptoms.
 
 Resolved historical bringup issues and per-release test notes are tracked in [docs/releases.md](docs/releases.md) and [docs/hardware.md](docs/hardware.md).
 

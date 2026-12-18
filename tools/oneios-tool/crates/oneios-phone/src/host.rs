@@ -175,6 +175,8 @@ pub const TABLE: &[HostDevice] = &[
             "hz=60",
             "clocks-top=oneui",
             "boot-args-add=oneios-malloc-reclaim=backboardd,SpringBoard oneios-icons-generation=8 oneios-disable-jobs-add=com.apple.PerfPowerServices,com.apple.mediaanalysisd,com.apple.mediaanalysisd.service,com.apple.intelligenceflowd,com.apple.intelligenceplatformd oneios-airfair-deadline=1 oneios-gpu-role=1 oneios-screenrec=1 oneios-prewarm=1 oneios-prewarm-archive=1 oneios-prox=1 oneios-baro=1",
+            "hw-backend-haptics=treble",
+            "touch-rim-mm=5",
         ],
         env: &[
             "ONEIOS_BRIGHT_MAX=2300",
@@ -268,7 +270,7 @@ pub const TABLE: &[HostDevice] = &[
         socs: &["s5e8845"],
         platforms: &["s5e8845"],
         config: &[
-            "gpu=2d",
+            "gpu=auto",
             "panel-fallback=1080x2340@120",
             "width=720",
             "height=1560",
@@ -387,6 +389,144 @@ pub const TABLE: &[HostDevice] = &[
             "hw-backend-fallback=1",
         ],
         env: &[],
+        takeover: false,
+    },
+    HostDevice {
+        name: "galaxy-s23-plus",
+        label: "Galaxy S23+ (SM-S916, SM8550)",
+        models: &["SM-S916"],
+        devices: &["dm2q"],
+        socs: &[],
+        platforms: &[],
+        config: &[
+            "panel-fallback=1080x2340@120",
+            "hw-backend-haptics=treble",
+            "hw-backend-fallback=1",
+            "gpu-level=hold",
+            "gpu-anim-hold-ms=1200",
+            "cpu-ui-hold-ms=250",
+            "sensors-hz=20",
+            "ram-session-reserve=2048M",
+        ],
+        env: &["ONEIOS_CPU_FAST_FIRST=1", "ONEIOS_CPU_PIN_CORE_CTL=1"],
+        takeover: false,
+    },
+    HostDevice {
+        name: "galaxy-s23-ultra",
+        label: "Galaxy S23 Ultra (SM-S918, SM8550)",
+        models: &["SM-S918"],
+        devices: &["dm3q"],
+        socs: &[],
+        platforms: &[],
+        config: &[
+            "panel-fallback=1440x3088@120",
+            "pen=auto",
+            "hw-backend-haptics=treble",
+            "hw-backend-fallback=1",
+            "gpu-level=hold",
+            "gpu-anim-hold-ms=1200",
+            "cpu-ui-hold-ms=250",
+            "sensors-hz=20",
+            "ram-session-reserve=2048M",
+        ],
+        env: &["ONEIOS_CPU_FAST_FIRST=1", "ONEIOS_CPU_PIN_CORE_CTL=1"],
+        takeover: false,
+    },
+    HostDevice {
+        name: "galaxy-flip5",
+        label: "Galaxy Z Flip5 (SM-F731, SM8550)",
+        models: &["SM-F731"],
+        devices: &["b5q"],
+        socs: &[],
+        platforms: &[],
+        config: &[
+            "panel-fallback=1080x2640@120",
+            "hw-backend-haptics=treble",
+            "hw-backend-fallback=1",
+            "sensors-hz=20",
+            "ram-session-reserve=2048M",
+        ],
+        env: &["ONEIOS_CPU_FAST_FIRST=1", "ONEIOS_CPU_PIN_CORE_CTL=1"],
+        takeover: false,
+    },
+    HostDevice {
+        name: "galaxy-flip7",
+        label: "Galaxy Z Flip7 (SM-F766)",
+        models: &["SM-F766"],
+        devices: &["b7r", "b7q"],
+        socs: &[],
+        platforms: &[],
+        config: &[
+            "panel-fallback=1080x2520@120",
+            "hw-backend-haptics=treble",
+            "hw-backend-fallback=1",
+            "sensors-hz=20",
+            "ram-session-reserve=2048M",
+        ],
+        env: &[],
+        takeover: false,
+    },
+    HostDevice {
+        name: "galaxy-fold5",
+        label: "Galaxy Z Fold5 (SM-F946, SM8550)",
+        models: &["SM-F946"],
+        devices: &["q5q"],
+        socs: &[],
+        platforms: &[],
+        config: &[
+            "ipsw-profile=24B91034",
+            "panel-fallback=1812x2176@120",
+            "hw-backend-haptics=treble",
+            "hw-backend-fallback=1",
+            "gpu-level=hold",
+            "gpu-anim-hold-ms=1200",
+            "cpu-ui-hold-ms=250",
+            "sensors-hz=20",
+            "ram-session-reserve=2048M",
+        ],
+        env: &["ONEIOS_CPU_FAST_FIRST=1", "ONEIOS_CPU_PIN_CORE_CTL=1"],
+        takeover: false,
+    },
+    HostDevice {
+        name: "galaxy-fold6",
+        label: "Galaxy Z Fold6 (SM-F956, SM8650)",
+        models: &["SM-F956"],
+        devices: &["q6q"],
+        socs: &[],
+        platforms: &[],
+        config: &[
+            "ipsw-profile=24B91034",
+            "panel-fallback=1856x2160@120",
+            "hw-backend-haptics=treble",
+            "hw-backend-fallback=1",
+            "gpu-level=hold",
+            "gpu-anim-hold-ms=1200",
+            "cpu-ui-hold-ms=250",
+            "sensors-hz=20",
+            "ram-session-reserve=2048M",
+        ],
+        env: &["ONEIOS_CPU_FAST_FIRST=1", "ONEIOS_CPU_PIN_CORE_CTL=1"],
+        takeover: false,
+    },
+    HostDevice {
+        name: "galaxy-fold7",
+        label: "Galaxy Z Fold7 (SM-F966, SM8750)",
+        models: &["SM-F966"],
+        devices: &["q7q"],
+        socs: &[],
+        platforms: &[],
+        config: &[
+            "ipsw-profile=24B91034",
+            "panel-fallback=1968x2184@120",
+            "hw-backend-haptics=treble",
+            "hw-backend-fallback=1",
+            "gpu-level=hold",
+            "gpu-anim-hold-ms=1200",
+            "cpu-ui-hold-ms=250",
+            "sensors-hz=20",
+            "ram-session-reserve=2048M",
+        ],
+        env: &["ONEIOS_CPU_FAST_FIRST=1", "ONEIOS_CPU_PIN_CORE_CTL=1"],
         takeover: false,
     },
 ];
@@ -617,7 +757,7 @@ mod tests {
         let f = parse("ro.product.model=SM-A566E\nro.soc.model=s5e8855\n");
         assert_eq!(line(&f), "host: galaxy-a56 (Galaxy A56 (SM-A566, Exynos 1580)), matched by ro.product.model=SM-A566E; defaults: gpu=auto, panel-fallback=1080x2340@120, width=720, height=1560, scale=2, hz=60, return-graceful-ms=4000, astc=0, hw-backend-haptics=treble, hw-backend-fallback=1");
         let f = parse("ro.product.model=SM-A556B\nro.soc.model=s5e8845\n");
-        assert_eq!(line(&f), "host: galaxy-a55 (Galaxy A55 (SM-A556, Exynos 1480)), matched by ro.product.model=SM-A556B; defaults: gpu=2d, panel-fallback=1080x2340@120, width=720, height=1560, scale=2, hz=60, return-graceful-ms=4000, astc=0, ios16-serial=ONEIOS16A55, ram-heap=1");
+        assert_eq!(line(&f), "host: galaxy-a55 (Galaxy A55 (SM-A556, Exynos 1480)), matched by ro.product.model=SM-A556B; defaults: gpu=auto, panel-fallback=1080x2340@120, width=720, height=1560, scale=2, hz=60, return-graceful-ms=4000, astc=0, ios16-serial=ONEIOS16A55, ram-heap=1");
         let f = parse(
             "ro.product.model=Mi A3\nro.product.device=laurel_sprout\nro.board.platform=trinket\nro.soc.model=\n",
         );
@@ -635,6 +775,8 @@ mod tests {
         assert!(line(&f).ends_with("thermal-cap-uclamp-max=320, thermal-cap-dwell-ms=120000, clocks-top=oneui, ONEIOS_THERMAL_SOC_TRIPS=1, ONEIOS_THERMAL_SOC_SAMPLES=3, ONEIOS_THERMAL_SKIN=39,42,44,46,47, ONEIOS_CPU_FAST_FIRST=1, ONEIOS_CPU_PIN_CORE_CTL=1, ONEIOS_CPU_ALL_P=1"));
         let f = parse("ro.product.model=SM-S948B\nro.soc.model=SM8850\n");
         assert!(line(&f).contains("defaults: encoder=auto, session-mode=takeover, display-ack=send"));
+        assert!(line(&f).contains("hw-backend-haptics=treble"));
+        assert!(line(&f).contains("touch-rim-mm=5"));
         assert!(line(&f).ends_with(
             "ONEIOS_BRIGHT_MAX=2300, ONEIOS_AUDIO_PROBE_PREFILL=1, ONEIOS_CPU_FAST_FIRST=1, ONEIOS_CPU_PIN_CORE_CTL=1"
         ));

@@ -86,7 +86,7 @@ const NONE: &[&str] = &[];
 //     here. Marks as in docs/s25.md: [F] read from the source named, [I] inferred, [U] unknown until a phone shows it.
 // Match strings: the model prefixes and codenames are the phone gates' (scripts/port/verify-host.sh, docs/a56-oneos-fork.md);
 // a SoC or platform match alone means "this SoC's entry" (the S24 and S24+ on SM8650 get the S24 Ultra's: pen=auto finds no pen there).
-static TABLE: [HostDevice; 14] = [
+static TABLE: [HostDevice; 21] = [
     // The home device. [F] SM-S928*, e3q, SM8650 (verify-host.sh, the OneOS fork's gate); platform pineapple [F] (the
     // stock device tree, qcom/pineapple-v2.dts, docs/hardware.md). Defaults: pen=auto, encoder=auto (below).
     // The model prefix takes every S24 Ultra model number (docs/hardware.md 7h, "The S24 Ultra's models"; the record
@@ -326,6 +326,9 @@ static TABLE: [HostDevice; 14] = [
     // not a default here: session-mode=takeover turns it on (xnuhost's config), session-mode=hosted keeps it off on every
     // phone. The native-touchscreen priority (xnuhost's input::accept_touch) and the cpu-hw-trip-* exclusion (thermal)
     // already apply on every phone.
+    // haptics defaults to the AIDL vibrator HAL (`hw-backend-haptics=treble`): on the S26 Ultra's 6.12 kernel
+    // sec_vibrator_inputff rejects EVIOCSFF FF_PERIODIC/FF_SINE with EINVAL (SM-S948B event6, 2026-12-16), while
+    // the HAL v3 (capabilities 0x3c) plays the continuous vibration path cleanly (verified with bridgectl).
     // hz=60 and clocks-top=oneui [F YMGPwcca/OneiOS integration/sm8850-upstream, deploy/sm8850-upstream/README.md,
     // SM-S948B S948BXXS4BZIG, 2026-12-07; not booted with this row]: the fork's physical sessions of upstream's runtime
     // run the guest at hz=60 (its session.conf) with One UI's CPU ceilings kept through the takeover (2ced4b8a).
@@ -358,6 +361,8 @@ static TABLE: [HostDevice; 14] = [
             "hz=60",
             "clocks-top=oneui",
             "boot-args-add=oneios-malloc-reclaim=backboardd,SpringBoard oneios-icons-generation=8 oneios-disable-jobs-add=com.apple.PerfPowerServices,com.apple.mediaanalysisd,com.apple.mediaanalysisd.service,com.apple.intelligenceflowd,com.apple.intelligenceplatformd oneios-airfair-deadline=1 oneios-gpu-role=1 oneios-screenrec=1 oneios-prewarm=1 oneios-prewarm-archive=1 oneios-prox=1 oneios-baro=1",
+            "hw-backend-haptics=treble",
+            "touch-rim-mm=5",
         ],
         env: &[
             "ONEIOS_BRIGHT_MAX=2300",
@@ -482,9 +487,12 @@ static TABLE: [HostDevice; 14] = [
     // sec_touchscreen, composer3). [F] the DRM facts: /dev/dri/renderD128 reports the amdgpu UAPI, version 3.42.0,
     // device 0x73a0, family 147 (AMDGPU_FAMILY_XCLIPSE), 2 CUs, 1 shader engine; /dev/udmabuf 64 MiB / 1024 runs.
     // The panel: the DRM connector's modes 1080x2340@120/60 [F]. No KGSL (Xclipse 530 on sgpu/amdgpu).
-    // gpu=2d [I] (2026-12-05, the first path): the 3D renderer is the A56's Xclipse 540 (GFX11) plug-in, untested on
-    // this older GFX10.3 part, so the first A55 boot composites on the CPU. gpu=auto (or the image's xnuhost.conf)
-    // can try the renderer later, once a phone has run its self-test.
+    // gpu=auto (2026-12-18, #377; gpu=2d before): the session tries the Xclipse 530 (GFX10.3) with the radeonsi Metal
+    // plug-in the runtime ships for 20F66 (Mesa 0007 maps an Xclipse GFX 10 to GFX10_3; the contributor ran Metal on
+    // this GPU in the 0.3.2 fork build). The start-time self-test runs on the ram-heap dma-bufs (never a udmabuf, which
+    // this sgpu faults on), and xnuhost lays the session out as 2D when the plug-in is missing or the self-test fails
+    // (gpu3d_amdgpu::early_2d, docs/a56-gpu.md 2). Not yet booted on an A55 with this default [U]; gpu=2d in the
+    // image's xnuhost.conf or on the command line keeps it 2D.
     // The guest frame 720x1560 @2x at 60 Hz [I]: the A56's (the same 360x780 points as 1080x2340 @3x, 2.25x fewer
     // pixels for the CPU compositor; the display helper scales it to the panel). return-graceful-ms=4000 [I] (the
     // same hosted kernel 0106 window as the A56's); astc=0 (as the A56: ASTC was measured on an Adreno phone only).
@@ -505,7 +513,7 @@ static TABLE: [HostDevice; 14] = [
         socs: &["s5e8845"],
         platforms: &["s5e8845"],
         config: &[
-            "gpu=2d",
+            "gpu=auto",
             "panel-fallback=1080x2340@120",
             "width=720",
             "height=1560",
@@ -674,6 +682,158 @@ static TABLE: [HostDevice; 14] = [
             "hw-backend-fallback=1",
         ],
         env: NONE,
+        takeover: false,
+    },
+    // Galaxy S23+ (SM-S916*, dm2q, SM8550 / Adreno 740). Experimental profile-only entry (not phone-booted);
+    // shares SM8550/Adreno 740 Turnip/KGSL GPU support with galaxy-s23 while staying takeover: false until verified.
+    HostDevice {
+        name: "galaxy-s23-plus",
+        label: "Galaxy S23+ (SM-S916, SM8550)",
+        models: &["SM-S916"],
+        devices: &["dm2q"],
+        socs: &[],
+        platforms: &[],
+        config: &[
+            "panel-fallback=1080x2340@120",
+            "hw-backend-haptics=treble",
+            "hw-backend-fallback=1",
+            "gpu-level=hold",
+            "gpu-anim-hold-ms=1200",
+            "cpu-ui-hold-ms=250",
+            "sensors-hz=20",
+            "ram-session-reserve=2048M",
+        ],
+        env: &["ONEIOS_CPU_FAST_FIRST=1", "ONEIOS_CPU_PIN_CORE_CTL=1"],
+        takeover: false,
+    },
+    // Galaxy S23 Ultra (SM-S918*, dm3q, SM8550 / Adreno 740). Experimental profile-only entry (not phone-booted);
+    // QHD+ 1440x3088@120 panel and S Pen digitizer, takeover: false until phone-verified.
+    HostDevice {
+        name: "galaxy-s23-ultra",
+        label: "Galaxy S23 Ultra (SM-S918, SM8550)",
+        models: &["SM-S918"],
+        devices: &["dm3q"],
+        socs: &[],
+        platforms: &[],
+        config: &[
+            "panel-fallback=1440x3088@120",
+            "pen=auto",
+            "hw-backend-haptics=treble",
+            "hw-backend-fallback=1",
+            "gpu-level=hold",
+            "gpu-anim-hold-ms=1200",
+            "cpu-ui-hold-ms=250",
+            "sensors-hz=20",
+            "ram-session-reserve=2048M",
+        ],
+        env: &["ONEIOS_CPU_FAST_FIRST=1", "ONEIOS_CPU_PIN_CORE_CTL=1"],
+        takeover: false,
+    },
+    // Galaxy Z Flip5 (SM-F731*, b5q, SM8550 / Adreno 740). Experimental foldable profile (main panel 1080x2640@120;
+    // cover display / hinge handling and future foldable iPhone Duo IPSW support remain experimental; not phone-booted).
+    HostDevice {
+        name: "galaxy-flip5",
+        label: "Galaxy Z Flip5 (SM-F731, SM8550)",
+        models: &["SM-F731"],
+        devices: &["b5q"],
+        socs: &[],
+        platforms: &[],
+        config: &[
+            "panel-fallback=1080x2640@120",
+            "hw-backend-haptics=treble",
+            "hw-backend-fallback=1",
+            "sensors-hz=20",
+            "ram-session-reserve=2048M",
+        ],
+        env: &["ONEIOS_CPU_FAST_FIRST=1", "ONEIOS_CPU_PIN_CORE_CTL=1"],
+        takeover: false,
+    },
+    // Galaxy Z Flip7 (SM-F766*, b7r/b7q). Experimental foldable profile (main panel 1080x2520@120; Treble fallback
+    // for Exynos/Snapdragon variants; not phone-booted).
+    HostDevice {
+        name: "galaxy-flip7",
+        label: "Galaxy Z Flip7 (SM-F766)",
+        models: &["SM-F766"],
+        devices: &["b7r", "b7q"],
+        socs: &[],
+        platforms: &[],
+        config: &[
+            "panel-fallback=1080x2520@120",
+            "hw-backend-haptics=treble",
+            "hw-backend-fallback=1",
+            "sensors-hz=20",
+            "ram-session-reserve=2048M",
+        ],
+        env: NONE,
+        takeover: false,
+    },
+    // Galaxy Z Fold5 (SM-F946*, q5q, SM8550 / Adreno 740). Experimental foldable profile targeting the inner unfolded
+    // panel (1812x2176@120) and future foldable iPhone Duo IPSW support; takeover: false until phone-verified.
+    HostDevice {
+        name: "galaxy-fold5",
+        label: "Galaxy Z Fold5 (SM-F946, SM8550)",
+        models: &["SM-F946"],
+        devices: &["q5q"],
+        socs: &[],
+        platforms: &[],
+        config: &[
+            "ipsw-profile=24B91034",
+            "panel-fallback=1812x2176@120",
+            "hw-backend-haptics=treble",
+            "hw-backend-fallback=1",
+            "gpu-level=hold",
+            "gpu-anim-hold-ms=1200",
+            "cpu-ui-hold-ms=250",
+            "sensors-hz=20",
+            "ram-session-reserve=2048M",
+        ],
+        env: &["ONEIOS_CPU_FAST_FIRST=1", "ONEIOS_CPU_PIN_CORE_CTL=1"],
+        takeover: false,
+    },
+    // Galaxy Z Fold6 (SM-F956*, q6q, SM8650 / Adreno 750). Experimental foldable profile targeting the inner unfolded
+    // panel (1856x2160@120) and future foldable iPhone Duo IPSW support; takeover: false until phone-verified.
+    HostDevice {
+        name: "galaxy-fold6",
+        label: "Galaxy Z Fold6 (SM-F956, SM8650)",
+        models: &["SM-F956"],
+        devices: &["q6q"],
+        socs: &[],
+        platforms: &[],
+        config: &[
+            "ipsw-profile=24B91034",
+            "panel-fallback=1856x2160@120",
+            "hw-backend-haptics=treble",
+            "hw-backend-fallback=1",
+            "gpu-level=hold",
+            "gpu-anim-hold-ms=1200",
+            "cpu-ui-hold-ms=250",
+            "sensors-hz=20",
+            "ram-session-reserve=2048M",
+        ],
+        env: &["ONEIOS_CPU_FAST_FIRST=1", "ONEIOS_CPU_PIN_CORE_CTL=1"],
+        takeover: false,
+    },
+    // Galaxy Z Fold7 (SM-F966*, q7q, SM8750 / Adreno 830). Experimental foldable profile targeting the inner unfolded
+    // panel (1968x2184@120) and future foldable iPhone Duo IPSW support; takeover: false until phone-verified.
+    HostDevice {
+        name: "galaxy-fold7",
+        label: "Galaxy Z Fold7 (SM-F966, SM8750)",
+        models: &["SM-F966"],
+        devices: &["q7q"],
+        socs: &[],
+        platforms: &[],
+        config: &[
+            "ipsw-profile=24B91034",
+            "panel-fallback=1968x2184@120",
+            "hw-backend-haptics=treble",
+            "hw-backend-fallback=1",
+            "gpu-level=hold",
+            "gpu-anim-hold-ms=1200",
+            "cpu-ui-hold-ms=250",
+            "sensors-hz=20",
+            "ram-session-reserve=2048M",
+        ],
+        env: &["ONEIOS_CPU_FAST_FIRST=1", "ONEIOS_CPU_PIN_CORE_CTL=1"],
         takeover: false,
     },
 ];
