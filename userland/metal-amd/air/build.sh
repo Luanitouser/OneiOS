@@ -29,7 +29,7 @@ AMD=$ROOT/userland/metal-amd
 OUT=${METAL_AMD_OUT:-$ROOT/out/metal-amd}
 JOBS=${JOBS:-$(getconf _NPROCESSORS_ONLN)}
 MESA_PIN=cecc0e9                         # external/mesa-droidvm (docs/references.md): the guest Mesa stage's Mesa
-TARGET_ID="iPhone10,3 20F66"             # K3/K4: the image this bundle is for (the root tweaks place it only there)
+TARGET_ID="${ONEIOS_METAL_TARGET:-iPhone18,2 24B156}"             # K3/K4: the image this bundle is for (the root tweaks place it only there)
 say() { echo "metal-amd: $*"; }
 
 # The AIR sources and the 5xxx patches into a Mesa tree. The sources are copied, not linked, so the tree stays
@@ -96,14 +96,14 @@ ios_env() {
   [ -z "${IOS_TBD:-}" ] && [ -d "$main/out/ios16-tbd" ] && IOS_TBD=$main/out/ios16-tbd
   [ -z "${IOS_LD:-}" ] && [ -x "$ROOT/out/ios-toolchain/cctools/bin/ld" ] && IOS_LD=$ROOT/out/ios-toolchain/cctools/bin/ld
   [ -z "${IOS_LD:-}" ] && [ -x "$main/out/ios-toolchain/cctools/bin/ld" ] && IOS_LD=$main/out/ios-toolchain/cctools/bin/ld
-  export IOS_TBD IOS_MIN=16.5 IOS_TARGET=arm64-apple-ios16.5
+  export IOS_TBD IOS_MIN=${IOS_MIN:-18.2} IOS_TARGET=arm64-apple-ios${IOS_MIN:-18.2}
   [ -z "${IOS_LD:-}" ] || export IOS_LD
   [ -f "$IOS_TBD/usr/lib/libSystem.B.tbd" ] || { echo "metal-amd: no 20F66 stubs at $IOS_TBD (oneios-tool ios tbds; docs/building.md)" >&2; exit 1; }
   . "$ROOT/scripts/ios/env.sh"
   BIN=$OUT/ios16-bin
   mkdir -p "$BIN"
   for t in clang clang++; do
-    printf '#!/bin/sh\nIOS_TBD=%s IOS_LD=%s IOS_MIN=16.5 IOS_TARGET=arm64-apple-ios16.5 exec %s "$@"\n' \
+    printf '#!/bin/sh\nIOS_TBD=%s IOS_LD=%s IOS_MIN=${IOS_MIN:-18.2} IOS_TARGET=arm64-apple-ios${IOS_MIN:-18.2} exec %s "$@"\n' \
       "$IOS_TBD" "$IOS_LD" "$ROOT/scripts/ios/ios-$t" > "$BIN/$t"
     chmod +x "$BIN/$t"
   done

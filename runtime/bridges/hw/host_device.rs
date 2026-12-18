@@ -87,7 +87,7 @@ const NONE: &[&str] = &[];
 //     here. Marks as in docs/s25.md: [F] read from the source named, [I] inferred, [U] unknown until a phone shows it.
 // Match strings: the model prefixes and codenames are the phone gates' (scripts/port/verify-host.sh, docs/a56-oneos-fork.md);
 // a SoC or platform match alone means "this SoC's entry" (the S24 and S24+ on SM8650 get the S24 Ultra's: pen=auto finds no pen there).
-static TABLE: [HostDevice; 21] = [
+static TABLE: [HostDevice; 22] = [
     // The home device. [F] SM-S928*, e3q, SM8650 (verify-host.sh, the OneOS fork's gate); platform pineapple [F] (the
     // stock device tree, qcom/pineapple-v2.dts, docs/hardware.md). Defaults: pen=auto, encoder=auto (below).
     // The model prefix takes every S24 Ultra model number (docs/hardware.md 7h, "The S24 Ultra's models"; the record
@@ -526,6 +526,29 @@ static TABLE: [HostDevice; 21] = [
             "ram-heap=1",
         ],
         env: NONE,
+        takeover: false,
+    },
+    HostDevice {
+        name: "galaxy-s22-exynos",
+        label: "Galaxy S22 (SM-S901, Exynos 2200)",
+        models: &["SM-S901"],
+        devices: &["r0s"],
+        socs: &["s5e9925"],
+        platforms: &["s5e9925", "universal9925"],
+        config: &[
+            "gpu=auto",
+            "panel-fallback=1080x2340@120",
+            "corner-radius=34",
+            "width=720",
+            "height=1560",
+            "scale=2",
+            "hz=60",
+            "return-graceful-ms=4000",
+            "astc=0",
+            "ram-heap=1",
+            "session-mode=hosted",
+        ],
+        env: &["ONEIOS_CPU_FAST_FIRST=1"],
         takeover: false,
     },
     // Xiaomi Mi A3 (laurel_sprout, SM6125 / Snapdragon 665 / Trinket; docs/laurel-sprout.md,
@@ -991,7 +1014,15 @@ pub fn host_match(f: &HostFacts) -> Option<(&'static HostDevice, String)> {
     }) {
         return Some((e, format!("ro.product.model={}", f.model)));
     }
-    let candidates = || TABLE.iter().filter(|e| !matches!(e.name, "galaxy-s22-plus" | "galaxy-a35"));
+    if let Some(e) = TABLE.iter().find(|e| {
+        e.name == "galaxy-s22-exynos"
+            && e.models.iter().any(|m| f.model.starts_with(m))
+            && any_case(e.devices, &f.device)
+            && any_case(e.socs, &f.soc_model)
+    }) {
+        return Some((e, format!("ro.product.model={}", f.model)));
+    }
+    let candidates = || TABLE.iter().filter(|e| !matches!(e.name, "galaxy-s22-plus" | "galaxy-s22-exynos" | "galaxy-a35"));
     if !f.model.is_empty() {
         let model_matches = |e: &&HostDevice| e.models.iter().any(|m| f.model.starts_with(m));
         let hw_agrees = |e: &&HostDevice| {

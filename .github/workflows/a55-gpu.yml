@@ -51,8 +51,9 @@ jobs:
       - name: Build the GPU plug-ins for iPhone10,3 20F66
         timeout-minutes: 120
         env:
-          IOS_MIN: '16.5'
-          IOS_TARGET: arm64-apple-ios16.5
+          IOS_MIN: '18.2'
+          ONEIOS_METAL_TARGET: 'iPhone18,2 24B156'
+          IOS_TARGET: arm64-apple-ios18.2
           IOS_CODESIGN_ALLOCATE: /usr/bin/codesign_allocate
         run: |
           set -euo pipefail
@@ -65,7 +66,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: a55-gpu-20F66
+          name: s22-gpu-24B156
           if-no-files-found: warn
           retention-days: 14
           path: |

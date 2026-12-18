@@ -210,6 +210,29 @@
     },
     {
       "devices": [
+        "r0s"
+      ],
+      "images": [
+        "24B156",
+        "24A446"
+      ],
+      "label": "Galaxy S22 (SM-S901, Exynos 2200)",
+      "models": [
+        "SM-S901"
+      ],
+      "name": "galaxy-s22-exynos",
+      "platforms": [
+        "s5e9925",
+        "universal9925"
+      ],
+      "socs": [
+        "s5e9925"
+      ],
+      "takeover": false,
+      "tested": false
+    },
+    {
+      "devices": [
         "laurel_sprout"
       ],
       "images": [

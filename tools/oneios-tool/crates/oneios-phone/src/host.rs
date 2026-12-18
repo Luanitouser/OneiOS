@@ -285,6 +285,29 @@ pub const TABLE: &[HostDevice] = &[
         takeover: false,
     },
     HostDevice {
+        name: "galaxy-s22-exynos",
+        label: "Galaxy S22 (SM-S901, Exynos 2200)",
+        models: &["SM-S901"],
+        devices: &["r0s"],
+        socs: &["s5e9925"],
+        platforms: &["s5e9925", "universal9925"],
+        config: &[
+            "gpu=auto",
+            "panel-fallback=1080x2340@120",
+            "corner-radius=34",
+            "width=720",
+            "height=1560",
+            "scale=2",
+            "hz=60",
+            "return-graceful-ms=4000",
+            "astc=0",
+            "ram-heap=1",
+            "session-mode=hosted",
+        ],
+        env: &["ONEIOS_CPU_FAST_FIRST=1"],
+        takeover: false,
+    },
+    HostDevice {
         name: "xiaomi-mi-a3",
         label: "Xiaomi Mi A3 (laurel_sprout, SM6125)",
         models: &["Mi A3"],
@@ -608,7 +631,15 @@ pub fn matched(f: &Facts) -> Option<(&'static HostDevice, String)> {
     }) {
         return Some((e, format!("ro.product.model={}", f.model)));
     }
-    let candidates = || TABLE.iter().filter(|e| !matches!(e.name, "galaxy-s22-plus" | "galaxy-a35"));
+    if let Some(e) = TABLE.iter().find(|e| {
+        e.name == "galaxy-s22-exynos"
+            && e.models.iter().any(|m| f.model.starts_with(m))
+            && any_case(e.devices, &f.device)
+            && any_case(e.socs, &f.soc_model)
+    }) {
+        return Some((e, format!("ro.product.model={}", f.model)));
+    }
+    let candidates = || TABLE.iter().filter(|e| !matches!(e.name, "galaxy-s22-plus" | "galaxy-s22-exynos" | "galaxy-a35"));
     if !f.model.is_empty() {
         let model_matches = |e: &&HostDevice| e.models.iter().any(|m| f.model.starts_with(m));
         let hw_agrees = |e: &&HostDevice| {
