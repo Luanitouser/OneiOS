@@ -36,6 +36,13 @@
 
 ## Unreleased native runtime
 
+- **iDroid ab9709aa.** The reference, guest sources and [native GPU build](port-handoff/gpu-patches.md)
+  move to [iDroid ab9709aa](https://github.com/tiann/iDroid/commit/ab9709aa20dbaf95ee869b212f636d0078855cc0).
+  The Rust kernel takes eight upstream fixes: `kill` signal range, Darwin `RLIM_INFINITY`, NULL paths,
+  fcntl lock types and timeouts, the task's own port on `MOVE_SEND`, `SO_ERROR` and `mprotect` alignment.
+  On Android, presents at their writers' submission stay behind the S24 Ultra opt-in.
+  [Port notes](port-handoff/idroid-ab9709aa.md). Host-tested only.
+
 - **OneiOS companion.** The [native installer](https://github.com/akshaynexus/OneiOS/commit/eb4ddc12b19e1827ba70172e14ecfc2c634f3e04)
   places the signed UIKit app in `/Applications/OneiOS.app`. The local and CI release checks require its
   executable, Info.plist, both icons, the Ultra layout helper and the 27.3
