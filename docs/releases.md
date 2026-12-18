@@ -36,6 +36,11 @@
 
 ## Unreleased native runtime
 
+- **GPU check on the A55.** The OneOS GPU check runs `gpuctl` with no argument. On a phone without KGSL,
+  0.1.94's whole run read the words after the first one with `args[2..]`, which panicked there, so
+  `gpuctl` ended with signal 6 before any GPU work (issue 391). The run now reads them safely and still adds
+  `--heap` on the A55. Host-tested only.
+
 - **GPU maps on the Fold5.** A BO's GPU map now tries again when KGSL answers `ENOMEM` for a range it
   still holds, as it did for `EEXIST`, with the flush of every context and four short waits
   ([gpu.md](gpu.md)). This is for the Fold5 report of issue 389 (backboardd ends after GPU page faults
