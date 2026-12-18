@@ -166,8 +166,11 @@ prepare_gunyah_tree() {
     echo "build-native-vm: gunyah overlay: applying ${p#"$ROOT"/}"
     patch -d "$tree" -tNp1 --no-backup-if-mismatch -s < "$p" || die "${p#"$ROOT"/} does not apply to $(git -C "$ROOT" rev-parse --short HEAD)"
   done
-  # Cris's 0006 calls his storage generator at /repo/ios/scripts (his Docker mount of OneOS). It is gunyah/scripts here.
-  sed -i "s#/repo/ios/scripts/#$tree/gunyah/scripts/#g" "$tree/kernel/device/board.toml"
+  # Cris's 0006 calls his storage generator at /repo/ios/scripts (his Docker mount of OneOS). OneiOS tracks no Python,
+  # so it comes from his pinned commit (gunyah/VERSIONS.env), like the other projects' pinned code.
+  local cris
+  cris=$("$tree/gunyah/scripts/fetch-cris-tools.sh" "$OUT_DIR/crisazas-OneOS") || die "cannot fetch Cris's build helpers"
+  sed -i "s#/repo/ios/scripts/#$cris/#g" "$tree/kernel/device/board.toml"
   EXTERNAL_DIR=$tree/external "$tree/kernel/fetch.sh"
   for p in $(gunyah_patches unixnu-droidvm '*.patch'); do
     echo "build-native-vm: gunyah overlay: applying ${p#"$ROOT"/} to external/UniXNU-droidvm"

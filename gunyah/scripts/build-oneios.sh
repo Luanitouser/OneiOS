@@ -64,6 +64,8 @@ ROOT_VOL_UUID="BBA627F7-F5DC-47E9-BD09-F4186021465B"
 
 if [ "${IN_DOCKER}" = "0" ]; then
     mkdir -p "${ONEIOS_DIR}" "${SDK_ROOT}" "${EFI_DIR}" "${REPO_ROOT}/out/ios/verified-root" "${REPO_ROOT}/out/ios/cargo-home"
+    # Cris's Python helpers come from his pinned commit (OneiOS tracks no Python): out/ios/src/crisazas-OneOS.
+    "${SCRIPT_DIR}/fetch-cris-tools.sh" >/dev/null
     echo "==> Ensuring builder image ${IMAGE}..."
     docker build -t "${IMAGE}" -f "${REPO_ROOT}/gunyah/docker/Dockerfile" "${REPO_ROOT}/gunyah/docker"
     # Run as root inside ephemeral container so /usr/bin/{xcrun,plutil,codesign,csh} shims for XNU
@@ -86,6 +88,7 @@ fi
 
 # --- Inside container: /repo = OneiOS repo root, /work = out/ios/src/OneiOS, /sdk = out/ios/sdk ---
 REPO="/repo"
+CRIS_TOOLS="${REPO}/out/ios/src/crisazas-OneOS/ios/scripts"
 WORK="/work"
 EFI="${REPO}/out/ios/efi"
 SDK_DIR="/sdk/repo/iPhoneOS27.0.sdk"
@@ -140,8 +143,8 @@ stage_fetch() {
         echo "    applying $(basename "${p}")"
         patch -d "${WORK}" -tNp1 < "${p}"
     done
-    # Cris's 0006 names the OneOS path of this script. In OneiOS the scripts are in gunyah/scripts.
-    sed -i 's#/repo/ios/scripts/#/repo/gunyah/scripts/#g' "${WORK}/kernel/device/board.toml"
+    # Cris's 0006 names the OneOS path of his storage generator. Here it comes from his pinned commit (out/ios/src).
+    sed -i 's#/repo/ios/scripts/#/repo/out/ios/src/crisazas-OneOS/ios/scripts/#g' "${WORK}/kernel/device/board.toml"
     (cd "${WORK}" && bash kernel/fetch.sh)
     if [ -d "${WORK}/external/UniXNU-droidvm/.git" ]; then
         git -C "${WORK}/external/UniXNU-droidvm" checkout -- .
@@ -183,7 +186,7 @@ stage_images() {
 
 stage_policies() {
     echo "==> [3/8 policies] Generating local RSA-3072 owner keys & VerifiedRoot policies..."
-    python3 "${REPO}/gunyah/scripts/build-root-policies.py"
+    python3 "${CRIS_TOOLS}/build-root-policies.py"
 }
 
 stage_kernel() {
@@ -204,8 +207,8 @@ stage_kernel() {
                 patch -d "${WORK}" -tNp1 < "${p}"
             fi
         done
-        # Cris's 0006 names the OneOS path of this script. In OneiOS the scripts are in gunyah/scripts.
-        sed -i 's#/repo/ios/scripts/#/repo/gunyah/scripts/#g' "${WORK}/kernel/device/board.toml"
+        # Cris's 0006 names the OneOS path of his storage generator. Here it comes from his pinned commit (out/ios/src).
+        sed -i 's#/repo/ios/scripts/#/repo/out/ios/src/crisazas-OneOS/ios/scripts/#g' "${WORK}/kernel/device/board.toml"
         # Reset Droid-VM-UniXNU so OneiOS stage_sources patches apply cleanly on repeat builds
         if [ -d "${WORK}/external/Droid-VM-UniXNU/.git" ]; then
             git -C "${WORK}/external/Droid-VM-UniXNU" checkout -- .
@@ -319,7 +322,7 @@ stage_adt_tc() {
     if [ -f "${cdhashes}" ]; then
         tc_args+=(--cdhashes "${cdhashes}")
     fi
-    python3 "${REPO}/gunyah/scripts/patch-adt-trustcache.py" "${tc_args[@]}"
+    python3 "${CRIS_TOOLS}/patch-adt-trustcache.py" "${tc_args[@]}"
 }
 
 stage_disk() {

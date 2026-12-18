@@ -123,7 +123,7 @@ Galaxy S25 (SM-S931B). The work is on the `ios` branch of [crisazas/OneOS](https
 | What | Here | Changes |
 |---|---|---|
 | the patches to OneiOS, ArmCpu and UniXNU-droidvm | `kernel/native-vm/gunyah/` | none (byte for byte) |
-| the host stack: launcher and switch scripts, crosvm patches and build, the direct-KMS display, Wi-Fi and hardware bridges, the KernelSU boot module, the EFI disk, edk2 and host-module patches, pinned versions, Docker builder | `gunyah/` (with its `LICENSE`, `README.md` and `CREDITS.md`) | paths `ios/` became `gunyah/`; the OneiOS patches are read from `kernel/native-vm/gunyah/`; the S25 Ultra panel size and the default-engine note from our OneOS PR |
+| the host stack: launcher and switch scripts, crosvm patches and build, the direct-KMS display, Wi-Fi and hardware bridges, the KernelSU boot module, the EFI disk, edk2 and host-module patches, pinned versions, Docker builder | `gunyah/` (with its `LICENSE`, `README.md` and `CREDITS.md`) | paths `ios/` became `gunyah/`; the OneiOS patches are read from `kernel/native-vm/gunyah/`; his four Python helpers are fetched from his pinned commit at build time (no Python in OneiOS); the S25 Ultra panel size and the default-engine note from our OneOS PR |
 
 The upstream projects that Cris builds on keep their own licences; `gunyah/CREDITS.md` lists them. The OneOS app only
 offers the engine and calls this repository's switch with `engine=gunyah`.

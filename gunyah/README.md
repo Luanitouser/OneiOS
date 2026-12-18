@@ -9,7 +9,9 @@
 > `unixnu-droidvm`) are read from `kernel/native-vm/gunyah/` (`oneios`, `armcpu`, `unixnu-droidvm`), where #382 put the
 > same files, byte for byte. Our earlier OneOS PR also added the Galaxy S25 Ultra panel size (`boot-s25-gunyah.sh`,
 > `oneos-ios-kms.sh`, `oneos-ios-drm.c`, `settings.conf`) and the note below on the default engine. Run every command
-> below from the OneiOS checkout root.
+> below from the OneiOS checkout root. OneiOS tracks no Python, so Cris's four Python helpers are not in this folder:
+> `scripts/fetch-cris-tools.sh` takes them from his pinned commit (`VERSIONS.env`) into `out/ios/src/crisazas-OneOS`, and
+> the build calls them there.
 
 Hardware-virtualized **native-EL1/EL0 XNU (iOS 27.0.1, `24A446`, `iPhone18,2`, `arm64e` + PAC)** running on a **locked-bootloader Samsung Galaxy S25 (`SM-S931B`, `pa1q`, Snapdragon 8 Elite `SM8750`, Android 17 / One UI 9, GKI `6.6.127`)** over Qualcomm's Type-1 **Gunyah** hypervisor (`/dev/gunyah`) — without unlocking the bootloader or flashing any partition.
 

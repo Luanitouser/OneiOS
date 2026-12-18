@@ -1,8 +1,8 @@
 # The Galaxy S25 Gunyah stack (patches by Cris, kernel/native-vm/gunyah; docs/gunyah.md section 5).
 #   overlay: kernel/build-native-vm.sh --overlay-only: the pinned sources are fetched into a worktree, every patch of
 #            kernel/native-vm/gunyah applies there, and this checkout stays unchanged. No compile.
-#   stack:   the S25 Gunyah host stack by Cris (gunyah/): bash -n and shellcheck -S error on its scripts, its Python
-#            compiles, and every patch folder that its build scripts read exists.
+#   stack:   the S25 Gunyah host stack by Cris (gunyah/): bash -n and shellcheck -S error on its scripts, Cris's pinned Python
+#            helpers can be fetched, and every patch folder that its build scripts read exists.
 #   engine:  the switch's engine=gunyah preflight against a fake phone, shellcheck of the scripts, and the Gunyah
 #            backend crate's tests (oneios-gunyah).
 # No phone and no Apple files. The kernel compile and a phone boot stay manual (docs/gunyah.md).
@@ -86,8 +86,8 @@ jobs:
           set -euo pipefail
           git ls-files -z 'gunyah/*.sh' | xargs -0 -n1 bash -n
           git ls-files -z 'gunyah/*.sh' | xargs -0 shellcheck -S error
-      - name: Python of gunyah/ compiles
-        run: git ls-files -z 'gunyah/*.py' | xargs -0 -n1 python3 -m py_compile
+      - name: Cris's pinned Python helpers can be fetched
+        run: gunyah/scripts/fetch-cris-tools.sh "$RUNNER_TEMP/crisazas-OneOS"
       - name: The patch folders that the build scripts read exist
         run: |
           set -euo pipefail
