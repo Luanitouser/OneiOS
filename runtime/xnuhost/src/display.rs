@@ -3030,36 +3030,9 @@ mod kms {
         fd: i32,
     }
 
-    const PRIME_FD_TO_HANDLE: u32 = iowr(0x2e, std::mem::size_of::<PrimeHandle>());
-    const GEM_CLOSE: u32 = iow(0x09, std::mem::size_of::<GemClose>());
-    const ADDFB2: u32 = iowr(0xb8, std::mem::size_of::<FbCmd2>());
-    const RMFB: u32 = iowr(0xaf, std::mem::size_of::<u32>());
-
-    #[repr(C)]
-    struct GemClose {
-        handle: u32,
-        pad: u32,
-    }
-
-    /// drm_mode_fb_cmd2 (104 bytes: the modifiers are 8-byte aligned).
-    #[repr(C)]
-    #[derive(Default)]
-    struct FbCmd2 {
-        fb_id: u32,
-        width: u32,
-        height: u32,
-        pixel_format: u32,
-        flags: u32,
-        handles: [u32; 4],
-        pitches: [u32; 4],
-        offsets: [u32; 4],
-        modifier: [u64; 4],
-    }
-    const _: () = assert!(std::mem::size_of::<FbCmd2>() == 104);
-
     /// A dma-buf as an XRGB8888 framebuffer of `width` x `height`, rows of `pitch` bytes from byte `offset` (linear):
     /// (framebuffer id, GEM handle). Both are released by [`release_framebuffer`].
-    pub(super) fn import_framebuffer(
+    pub(super) fn import_xrgb_framebuffer(
         raw: RawFd,
         dmabuf: &OwnedFd,
         (width, height): (u32, u32),
@@ -3081,7 +3054,7 @@ mod kms {
         Ok((fb.fb_id, prime.handle))
     }
 
-    /// Removes a framebuffer of [`import_framebuffer`] (fb 0: none) and closes its GEM handle.
+    /// Removes a framebuffer of [`import_xrgb_framebuffer`] (fb 0: none) and closes its GEM handle.
     pub(super) fn release_framebuffer(raw: RawFd, fb: u32, handle: u32) {
         let mut id = fb;
         if fb != 0 {
@@ -6202,7 +6175,7 @@ fn drm_scanout(d: &Display, m: &Mutex<Drm>, job: DrmJob) -> Option<DrmJob> {
             }
             let made = crate::gpu3d::udmabuf_for_scanout(ram_fd, phys, size, &job.entries)
                 .map_err(|e| format!("guest DMA-BUF: errno {}", e.0))
-                .and_then(|fd| kms::import_framebuffer(raw, &fd, panel, job.stride, offset))
+                .and_then(|fd| kms::import_xrgb_framebuffer(raw, &fd, panel, job.stride, offset))
                 .and_then(|(fb, handle)| match kms::test_atomic_flip(raw, target, fb) {
                     Ok(()) => Ok((fb, handle)),
                     Err(why) => {
