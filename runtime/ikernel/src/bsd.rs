@@ -2238,7 +2238,12 @@ pub fn bsd(c: &mut Ctx, num: c_int, a: &[u64]) -> Sys {
         B_access | B_faccessat => unsafe {
             let mut hp = [0u8; path::kMax];
             let e = if num == B_access {
-                path::resolve(gstr(a[0]), true, &mut hp, None, None)
+                // A NULL guest path faults, as XNU answers it (iDroid #3291).
+                if a[0] == 0 {
+                    d::EFAULT_
+                } else {
+                    path::resolve(gstr(a[0]), true, &mut hp, None, None)
+                }
             } else {
                 at_path(a[0] as i64, a[1], true, &mut hp)
             };
@@ -2318,7 +2323,12 @@ pub fn bsd(c: &mut Ctx, num: c_int, a: &[u64]) -> Sys {
         B_readlink | B_readlinkat => unsafe {
             let mut hp = [0u8; path::kMax];
             let e = if num == B_readlink {
-                path::resolve(gstr(a[0]), false, &mut hp, None, None)
+                // A NULL guest path faults, as XNU answers it (iDroid #3291).
+                if a[0] == 0 {
+                    d::EFAULT_
+                } else {
+                    path::resolve(gstr(a[0]), false, &mut hp, None, None)
+                }
             } else {
                 at_path(a[0] as i64, a[1], false, &mut hp)
             };
