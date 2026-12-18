@@ -55,6 +55,26 @@ its writers are submitted. On Android, OneiOS keeps that behind `IKERNEL_QUEUE_D
 xnuhost sets for the S24 Ultra with swap pacing. The Rust GPU host sends no frame signal, so the
 new `RgfxPresentSurfaceWait` path is unused. Porting the host and kernel swap changes needs a phone.
 
+## Guest sources
+
+`build_ikernel_guest.rs` patches three upstream guest files at build time. Two of them changed.
+
+* Camera provider: [#2842](https://github.com/tiann/iDroid/commit/218c9cd) builds the output list
+  in `stream_outputs()` and refreshes it while the stream runs. The S24 Ultra standby-port return now
+  comes before that call. The OneiOS pump keeps its feedback, raw sensor, still queue and metadata
+  paths, and takes the upstream changes: refreshed outputs, pool allocation limits, the NV12 format
+  check and the stop check after each handler.
+* Camera encoder: [#2746](https://github.com/tiann/iDroid/commit/889bb6c) adds `encoder.m`, which opens
+  `/dev/idroid-camera-encoder`. The Rust iKernel has no such device. So the camera unit leaves
+  `encoder.m` out, and `cameraEncoderStarting()` always answers false. The provider gets `base.h`
+  next to it.
+* DNS bridge: the UDP bridge takes the retry after a failed UDP bind
+  ([#2565](https://github.com/tiann/iDroid/commit/b611f72)). It leaves out the host resolver list from
+  `net.idroid.dns4` ([#2317](https://github.com/tiann/iDroid/commit/2efbaf1)) and the proxy publisher
+  ([#3358](https://github.com/tiann/iDroid/commit/a4f6873)), because the OneiOS publisher in
+  `userland/ikernel-dns/lease.inc` replaces the upstream one.
+* Installer: the unit stamp also hashes the three new installer headers.
+
 ## Verification
 
 * `runtime/ikernel`: `cargo test --locked` passed 456 unit tests (5 ignored) and 6 root checks. The two failures need IPv6,
@@ -69,4 +89,5 @@ new `RgfxPresentSurfaceWait` path is unused. Porting the host and kernel swap ch
 * The S24 Ultra swap path with the new Reims and Metal2Vulkan series.
 * The Metal2Vulkan rebases of runtime 0004, 0005 and 0008, and rendering 0001, 0003 and 0005.
 * Chromium-based apps after the task self port fix.
+* Camera preview, video recording and stills with the rebased camera provider.
 * Any guest code that calls `mprotect` on an unaligned address now gets `EINVAL`.
