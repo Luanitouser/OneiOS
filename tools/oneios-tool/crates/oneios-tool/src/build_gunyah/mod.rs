@@ -7,8 +7,7 @@
 //! UniXNU's package/build.sh, the Android DDK container). This module fetches them at their pins, applies OneiOS's
 //! patches, runs them and checks what they make.
 //!
-//!   host       crosvm, edk2, host-mods and hugepage. `build package --with-gunyah` puts crosvm and edk2 in lib/gunyah.
-//!              The GPL-2.0 modules never enter the package: `stage` pushes them to the phone.
+//!   host       crosvm, edk2, host-mods and hugepage: the files `build package --with-gunyah` puts in lib/gunyah
 //!   crosvm     Droid-VM/crosvm (Gunyah, virtio-mmio, KMS display) for aarch64-linux-android, from source
 //!   edk2       the UEFI firmware crosvm boots (Droid-VM/edk2-gunyah)
 //!   host-mods  the three GKI 6.6 host modules (gunyah_host_mod) in the pinned Android DDK container
@@ -17,7 +16,7 @@
 //!   policies   the owner key and the verified root of os.img, systemos.img and app.img
 //!   adt        kernel.kc.adt (UniXNU-droidvm's generator, the iPhone 15 Pro identity) and the merged trust cache
 //!   disk       droidvm-disk.img: the FAT boot disk with the loaders, the kernel collection and its payloads
-//!   stage      the images, the boot disk and the host modules onto the phone (/data/local/tmp/oneos-ios), over adb
+//!   stage      the images and the boot disk onto the phone (/data/local/tmp/oneos-ios), over adb
 //!
 //! Outputs are under out/gunyah. The kernel (kernel/build-native-vm.sh), its prelink, the image set
 //! (`build image --vm-backend gunyah`) and the GPU add-on (`build guest metal`) are OneiOS's own commands:
@@ -207,8 +206,7 @@ pub(crate) struct Ctx {
 }
 
 impl Ctx {
-    /// out/gunyah/host: crosvm and edk2-gunyah.fd (`build package --with-gunyah`), mods/*.ko and ksu/gh-hugepage-reserve
-    /// (`build gunyah stage`).
+    /// out/gunyah/host: crosvm, edk2-gunyah.fd, mods/*.ko, ksu/gh-hugepage-reserve (`build package --with-gunyah`).
     pub fn host(&self) -> PathBuf {
         self.out.join("host")
     }

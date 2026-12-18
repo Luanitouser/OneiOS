@@ -65,7 +65,7 @@ pub(crate) fn anchor_from(modulus_line: &str, text: &str) -> Result<Vec<u8>> {
 
 pub(crate) fn decode_hex(text: &str) -> Result<Vec<u8>> {
     let text = text.trim();
-    if !text.len().is_multiple_of(2) || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if text.len() % 2 != 0 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(format!("not hex: {text:.40}"));
     }
     Ok((0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect())

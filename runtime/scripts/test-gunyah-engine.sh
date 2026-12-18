@@ -61,10 +61,6 @@ contains 'the Gunyah images are not staged'
 contains 'oneios-tool build gunyah stage'
 : > "$FIXTURE/data/local/tmp/oneos-ios/droidvm-disk.img"
 : > "$FIXTURE/data/local/tmp/oneos-ios/os.img"
-if OUTPUT=$(check gunyah); then fail 'missing host modules passed'; fi
-contains 'mods/gunyah-host-share-gki-6.6.ko'
-mkdir -p "$FIXTURE/data/local/tmp/oneos-ios/mods"
-for m in gunyah-host-share gh-unmovable udmabuf; do : > "$FIXTURE/data/local/tmp/oneos-ios/mods/$m-gki-6.6.ko"; done
 
 # The Galaxy S25: the tested phone, no warning, and the app's takeover toggle does not reach xnuhost's checks.
 OUTPUT=$(check gunyah) || fail 'staged Galaxy S25 was refused'
@@ -91,4 +87,4 @@ contains 'engine=gunyah (from xnuhost.conf)'
 if OUTPUT=$(check kvm); then fail 'engine=kvm passed'; fi
 contains "PREFLIGHT REFUSED: engine 'kvm' (from the app) is not xnu, ikernel or gunyah"
 
-echo 'gunyah engine test: pass (needs /dev/gunyah, the Gunyah runtime files, the images and the host modules, S25 tested, others warned, no xnuhost takeover checks)'
+echo 'gunyah engine test: pass (needs /dev/gunyah, the Gunyah runtime files and the images, S25 tested, others warned, no xnuhost takeover checks)'

@@ -3,7 +3,7 @@
 //!
 //! Ported from Cris's build-host-mods.sh and build-gh-hugepage.sh (crisazas/OneOS 732c97e, Apache-2.0). The modules
 //! build in the pinned Android DDK container (docker), the only build of the GKI 6.6 headers and clang. Outputs:
-//!   out/gunyah/host/mods/{gunyah-host-share,gh-unmovable,udmabuf}-gki-6.6.ko   (`stage` pushes them, the session insmods them)
+//!   out/gunyah/host/mods/{gunyah-host-share,gh-unmovable,udmabuf}-gki-6.6.ko   (the session script insmods them)
 //!   out/gunyah/host/ksu/gh-hugepage-reserve/   the KernelSU module of the guest's 2 MiB page pool
 //!     (`oneios_gunyah.sh --install-ksu-module` installs it to /data/adb/modules/gh-hugepage-reserve)
 
@@ -164,11 +164,11 @@ mod tests {
     #[test]
     fn the_session_script_loads_these_modules() {
         let script = include_str!("../../../../../../runtime/scripts/oneios_gunyah.sh");
-        assert!(script.contains("MODS=\"${STAGE}/mods\""));
         for (_, _, module) in HOST_MODULES {
-            assert!(script.contains(&format!("insmod \"${{MODS}}/{module}.ko\"")), "{module}");
+            assert!(script.contains(&format!("mods/{module}.ko")), "{module}");
         }
-        // GPL-2.0 modules never enter the MIT runtime package (oneios-package refuses *.ko).
-        assert!(crate::build_package::GUNYAH_HOST_FILES.iter().all(|n| !n.contains(".ko")));
+        for name in crate::build_package::GUNYAH_HOST_FILES.iter().filter(|n| n.starts_with("mods/")) {
+            assert!(HOST_MODULES.iter().any(|(_, _, m)| *name == format!("mods/{m}.ko")), "{name}");
+        }
     }
 }

@@ -701,8 +701,8 @@ engine_pick() {
 # docs/gunyah.md sections 5 and 9). The switch does not start xnuhost for it: after the preflight it hands the session to the
 # runtime's runtime/scripts/oneios_gunyah.sh, which the KernelSU boot module also starts. That session stops One UI,
 # runs crosvm (lib/gunyah/crosvm) on /dev/gunyah through bin/oneios-gunyah and returns to One UI itself. Its images
-# and disks, and the GPL-2.0 host modules, are in GUNYAH_STAGE (oneios-tool build gunyah stage). Tested only on
-# the Galaxy S25 (SM-S931B), where the app picks it by default; any other phone is told so.
+# and disks are in GUNYAH_STAGE (oneios-tool build gunyah stage). Tested only on the Galaxy S25 (SM-S931B), where the
+# app picks it by default; any other phone is told so.
 GUNYAH_STAGE="$T/data/local/tmp/oneos-ios"
 GUNYAH_SESSION="$STAGE/runtime/scripts/oneios_gunyah.sh"
 gunyah_pick() {
@@ -712,10 +712,8 @@ gunyah_pick() {
         [ -f "$f" ] && [ -x "$f" ] ||
             refuse "engine=gunyah (from $ENGINE_FROM): the staged runtime ${R_VERSION:-?} has no Gunyah session (no ${f#"$STAGE/"}): build it with oneios-tool build package --with-gunyah"
     done
-    for f in droidvm-disk.img os.img mods/gunyah-host-share-gki-6.6.ko mods/gh-unmovable-gki-6.6.ko mods/udmabuf-gki-6.6.ko; do
-        [ -f "$GUNYAH_STAGE/$f" ] ||
-            refuse "engine=gunyah (from $ENGINE_FROM): the Gunyah images are not staged (no $GUNYAH_STAGE/$f): stage them with oneios-tool build gunyah stage"
-    done
+    [ -f "$GUNYAH_STAGE/droidvm-disk.img" ] && [ -f "$GUNYAH_STAGE/os.img" ] ||
+        refuse "engine=gunyah (from $ENGINE_FROM): the Gunyah images are not staged (no $GUNYAH_STAGE/droidvm-disk.img or os.img): stage them with oneios-tool build gunyah stage"
     case "$(getprop ro.product.model 2>/dev/null)" in
         SM-S931*) echo "Engine: gunyah (from $ENGINE_FROM): the Galaxy S25, the phone it was tested on" ;;
         *)
