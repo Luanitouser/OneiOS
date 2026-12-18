@@ -2355,11 +2355,10 @@ pub fn bsd(c: &mut Ctx, num: c_int, a: &[u64]) -> Sys {
             Sys::ok(0)
         }
         B_mprotect => {
-            let addr = vm::round_down(a[0]);
-            let len = vm::round_up(a[0].wrapping_add(a[1]).wrapping_sub(addr));
-            if !vm::range_in_guest(addr, len) {
+            let addr = a[0];
+            let Some(len) = vm::mprotect_range(addr, a[1]) else {
                 return Sys::fail(d::EINVAL_);
-            }
+            };
             let prot = linux_prot(a[2]);
             if prot & PROT_WRITE != 0 {
                 vm::note_ro_cache_write(addr, len);
